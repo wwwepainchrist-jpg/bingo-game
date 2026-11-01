@@ -3005,7 +3005,7 @@ const bingoPreloadRequests = new Map();
 function preloadNextBingoVoice(letter, number) {
   const letterName = String(letter).trim().toLowerCase();
   const numberName = String(number).trim();
-  const path = `/oromo/${letterName}${numberName}.wav`;
+  const path = `/oromo/${letterName}${numberName}.mp3`;
 
   if (preloadedVoicesCacheRef.current[path]) {
     console.log("🎵 NEXT VOICE ALREADY PRELOADED:", path);
@@ -3149,12 +3149,17 @@ function preloadNextBingoVoice(letter, number) {
 // ============================================================
 // 🎯 BINGO CALL PLAYBACK (RESTORED & ENHANCED)
 // ============================================================
+// ============================================================
+// 🎯 BINGO CALL PLAYBACK — GENERATION-SAFE VERSION
+// Prevents obsolete audio generations from starting new draws.
+// ============================================================
+
 async function playRecordedBingoCall(
   letter,
   number,
   onComplete = () => {},
   resumeTime = 0,
-  preloadedAudioParam = null // Renamed local parameter to avoid shadow variable conflicts
+  preloadedAudioParam = null
 ) {
   const generationId = ++audioGenerationRef.current;
 
@@ -3209,7 +3214,7 @@ async function playRecordedBingoCall(
       "\n🎵 CUT PATH URL:",
       oldAudio.src,
       "\n⏱️ TIME POSITION WHEN CUT:",
-      oldAudio.currentTime.toFixed(2),
+      Number(oldAudio.currentTime || 0).toFixed(2),
       "seconds"
     );
 
@@ -3217,53 +3222,55 @@ async function playRecordedBingoCall(
       oldAudio.pause();
       oldAudio.onended = null;
       oldAudio.onerror = null;
-    } catch (e) {}
+    } catch (error) {
+      console.warn("⚠️ OLD AUDIO STOP ERROR:", error);
+    }
   }
 
   // ============================================================
-  // BUILD AUDIO PATH
+  // 🎙️ SELECT VOICE FOLDER
   // ============================================================
 
-  // ============================================================
-// 🎙️ SELECT VOICE FOLDER
-// ============================================================
+  const voiceFolderMap = {
+    "recorded-oromo": "oromo",
+    voice2: "voice2",
+    voice3: "voice3",
+    voice4: "voice4",
+    voice5: "voice5",
+    voice6: "voice6",
+  };
 
-const voiceFolderMap = {
-  "recorded-oromo": "oromo",
-  "voice2": "voice2",
-  "voice3": "voice3",
-  "voice4": "voice4",
-  "voice5": "voice5",
-  "voice6": "voice6",
-};
+  const selectedVoice =
+    game?.voiceMode || "recorded-oromo";
 
-// Get the voice selected for this cashier/game
-const selectedVoice = game?.voiceMode || "recorded-oromo";
+  const folder =
+    voiceFolderMap[selectedVoice] || "oromo";
 
-const folder =
-  voiceFolderMap[selectedVoice] || "oromo";
+  const letterName =
+    String(letter).trim().toLowerCase();
 
-const letterName = String(letter).trim().toLowerCase();
-const numberName = String(number).trim().toLowerCase();
+  const numberName =
+    String(number).trim().toLowerCase();
 
-const finalPath =
-  `/${folder}/${letterName}${numberName}.wav`;
+  const finalPath =
+    `/${folder}/${letterName}${numberName}.mp3`;
 
-console.log("🎙️ SELECTED BINGO VOICE:", {
-  selectedVoice,
-  folder,
-  file: `${letterName}${numberName}.wav`,
-  finalPath,
-});
+  console.log("🎙️ SELECTED BINGO VOICE:", {
+    selectedVoice,
+    folder,
+    file: `${letterName}${numberName}.mp3`,
+    finalPath,
+  });
 
   try {
-
     // ============================================================
-    // ♻️ CHECK FOR PRELOADED AUDIO FROM CACHE DICTIONARY MAP
+    // ♻️ CHECK PRELOADED AUDIO CACHE
     // ============================================================
 
     let preloadedAudio = null;
-    const cachedAudioInstance = preloadedVoicesCacheRef.current[finalPath];
+
+    const cachedAudioInstance =
+      preloadedVoicesCacheRef.current[finalPath];
 
     console.log("🔎 DICTIONARY CACHE PRELOAD CHECK:", {
       finalPath,
@@ -3271,9 +3278,10 @@ console.log("🎙️ SELECTED BINGO VOICE:", {
       readyState: cachedAudioInstance?.readyState ?? null,
     });
 
-    // Check if the file is loaded and ready inside the map cache
-    if (cachedAudioInstance && cachedAudioInstance.readyState === 4) {
-      
+    if (
+      cachedAudioInstance &&
+      cachedAudioInstance.readyState === 4
+    ) {
       preloadedAudio = cachedAudioInstance;
 
       console.log(
@@ -3283,24 +3291,21 @@ console.log("🎙️ SELECTED BINGO VOICE:", {
         preloadedAudio.readyState
       );
 
-      // Clean the dictionary key immediately to release memory tracking
       delete preloadedVoicesCacheRef.current[finalPath];
 
     } else {
-
       console.log(
-        "📦 NO MATCHING READY AUDIO IN CACHE MAP (FALLBACK TO SEQUENTIAL NETWORK FETCH):",
+        "📦 NO MATCHING READY AUDIO IN CACHE MAP:",
         finalPath
       );
-      
-      // If it exists but wasn't finished loading, clear it from cache so it can reload clean
+
       if (cachedAudioInstance) {
         delete preloadedVoicesCacheRef.current[finalPath];
       }
     }
 
     // ============================================================
-    // SEND AUDIO TO PLAYBACK
+    // 📦 SEND AUDIO TO PLAYBACK ENGINE
     // ============================================================
 
     console.log(
@@ -3314,7 +3319,7 @@ console.log("🎙️ SELECTED BINGO VOICE:", {
     );
 
     // ============================================================
-    // PLAY AUDIO
+    // ▶️ PLAY AUDIO
     // ============================================================
 
     const result = await playCompleteRecording(
@@ -3330,48 +3335,38 @@ console.log("🎙️ SELECTED BINGO VOICE:", {
     );
 
     // ============================================================
-    // GENERATION SAFETY
+    // 🔐 GENERATION SAFETY
+    // NEVER FORCE ANOTHER DRAW FROM AN OLD GENERATION
     // ============================================================
 
     if (generationId !== audioGenerationRef.current) {
-
       console.log(
-        "🛑 OBSELETE GENERATION TIMELINE BLOCKED:",
-        generationId
+        "🛑 OBSOLETE AUDIO GENERATION BLOCKED:",
+        generationId,
+        "CURRENT:",
+        audioGenerationRef.current,
+        "BALL:",
+        completeName
       );
 
-      if (loopTimeoutRef.current === null) {
-
-        setTimeout(() => {
-
-          if (!stateRef.current.paused) {
-
-            console.log(
-              "🚀 AUTO-RECOVERY HOOK: FORCING ADVANCEMENT PAST STALE BLOCKED THREAD"
-            );
-
-            isDrawingBallRef.current = false;
-
-            generateNumber();
-          }
-
-        }, 1000);
-      }
+      // A newer generation or pause/resume action owns
+      // the playback timeline.
+      // Do NOT call generateNumber() here.
+      // Do NOT call onComplete() here.
 
       return;
     }
 
     // ============================================================
-    // PAUSED RESULT
+    // ⏸️ PAUSED RESULT
     // ============================================================
 
     if (
       result?.paused ||
       stateRef.current.paused
     ) {
-
       console.log(
-        "⏸️ CALL WAITING FOR RESUME SEPARATION:",
+        "⏸️ CALL WAITING FOR RESUME:",
         completeName
       );
 
@@ -3381,20 +3376,45 @@ console.log("🎙️ SELECTED BINGO VOICE:", {
     }
 
     // ============================================================
-    // AUDIO COMPLETED
+    // ✅ AUDIO COMPLETED
     // ============================================================
 
     if (result?.completed) {
+      console.log(
+        "✅ BINGO VOICE FINISHED:",
+        completeName
+      );
+
       onComplete();
     }
 
   } catch (error) {
-
     console.error(
-      "❌ CRITICAL ANNOUNCER ROUTING REJECTION EXCEPTION:",
+      "❌ CRITICAL ANNOUNCER ROUTING REJECTION:",
       error
     );
 
+    // ============================================================
+    // 🔐 DO NOT LET AN OLD GENERATION ADVANCE THE GAME
+    // ============================================================
+
+    if (
+      generationId !== audioGenerationRef.current ||
+      stateRef.current.paused
+    ) {
+      console.log(
+        "🛑 STALE OR PAUSED AUDIO ERROR BLOCKED:",
+        generationId,
+        "CURRENT:",
+        audioGenerationRef.current
+      );
+
+      return;
+    }
+
+    // Current generation failed.
+    // Release the drawing lock and allow the existing
+    // completion handler to manage the next step.
     isDrawingBallRef.current = false;
 
     onComplete();
@@ -3823,7 +3843,7 @@ function playRecordedAudio(fileName, onComplete = () => {}) {
       ? "oromo"
       : "amharic";
 
-  const audioPath = `/${folder}/${fileName}.wav`;
+  const audioPath = `/${folder}/${fileName}.mp3`;
 
   console.log(
     "🎵 VERIFICATION AUDIO SYSTEM TRIGGERED:",
@@ -3909,14 +3929,16 @@ function playRecordedAudio(fileName, onComplete = () => {}) {
   
  
 
+
 function playShuffleSound(onFinished = () => {}) {
   console.log("🎵 INITIALIZING CAGE SHUFFLE AUDIO CHANNEL RESOURCE");
+
+  const path = "/oromo/shuffle.mp3";
 
   let audio = null;
   let objectUrl = null;
   let finished = false;
 
-  // Prevent multiple completion callbacks from firing.
   const finishOnce = () => {
     if (finished) return;
     finished = true;
@@ -3929,7 +3951,6 @@ function playShuffleSound(onFinished = () => {}) {
 
     sessionStorage.removeItem("paused_shuffle_timestamp");
 
-    // Release the temporary URL only after playback has finished.
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
       objectUrl = null;
@@ -3938,53 +3959,105 @@ function playShuffleSound(onFinished = () => {}) {
     try {
       onFinished();
     } catch (error) {
-      console.error("❌ SHUFFLE COMPLETION HANDSHAKE ERROR:", error);
+      console.error("❌ SHUFFLE COMPLETION ERROR:", error);
     }
   };
 
-  // Load the shuffle recording from persistent browser storage.
   (async () => {
     try {
-      console.log("💾 CHECKING SAVED SHUFFLE AUDIO...");
+      console.log("🧹 REMOVING OLD CACHED SHUFFLE AUDIO");
 
-      const blob = await getOrDownloadAudioBlob("/oromo/shuffle.wav");
+      await offlineDB.audioFiles.delete(path);
 
-      if (!blob || blob.size === 0) {
-        throw new Error("Shuffle audio file is empty");
+      console.log("📥 DOWNLOADING FRESH SHUFFLE MP3");
+
+      const response = await fetch(
+        `${path}?refresh=${Date.now()}`,
+        { cache: "no-store" }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Shuffle download failed: HTTP ${response.status}`);
       }
+
+      const contentType = response.headers.get("content-type") || "";
+
+      if (contentType.includes("text/html")) {
+        throw new Error("Server returned HTML instead of MP3");
+      }
+
+      const buffer = await response.arrayBuffer();
+
+      if (!buffer || buffer.byteLength === 0) {
+        throw new Error("Downloaded shuffle audio is empty");
+      }
+
+      console.log("📦 SHUFFLE SIZE:", buffer.byteLength);
+      console.log("📦 CONTENT TYPE:", contentType);
+
+      const blob = new Blob([buffer], {
+        type: "audio/mpeg"
+      });
+
+      await offlineDB.audioFiles.put({
+        path,
+        blob,
+        updated_at: Date.now()
+      });
+
+      console.log("✅ FRESH SHUFFLE AUDIO SAVED");
 
       objectUrl = URL.createObjectURL(blob);
 
-      audio = new Audio(objectUrl);
+      audio = new Audio();
       audio.preload = "auto";
+      audio.src = objectUrl;
 
-      // Keep the audio accessible to the existing pause/resume controls.
       shuffleAudioRef.current = audio;
 
       audio.onended = () => {
-        console.log("✅ SHUFFLE AUDIO PLAYBACK COMPLETED");
+        console.log("✅ SHUFFLE PLAYBACK COMPLETED");
         finishOnce();
       };
 
-      audio.onerror = (error) => {
-        console.error("❌ SHUFFLE TRACK PLAYBACK ERROR:", error);
+      audio.onerror = () => {
+        console.error(
+          "❌ SHUFFLE MEDIA ERROR:",
+          audio.error?.code,
+          audio.error?.message
+        );
+
         finishOnce();
       };
 
-      const playPromise = audio.play();
+      audio.load();
 
-      if (playPromise !== undefined) {
-        await playPromise;
-      }
+      await audio.play();
 
       console.log("▶️ SHUFFLE AUDIO PLAYING SUCCESSFULLY");
 
     } catch (error) {
-      console.error("❌ SHUFFLE AUDIO LOADING/PLAYBACK FAILED:", error);
-      finishOnce();
+      console.error("❌ SHUFFLE AUDIO LOADING FAILED:", error);
+
+      // Do not silently pretend the shuffle finished.
+      // Keep the error visible for diagnosis.
+      if (shuffleAudioRef.current === audio) {
+        shuffleAudioRef.current = null;
+      }
+
+      if (audio) {
+        audio.pause();
+        audio.src = "";
+      }
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
     }
   })();
 }
+
 
 
 
@@ -4684,7 +4757,7 @@ async function generateNumber() {
           nextBingoBallRef.current.number
         )
           .trim()
-          .toLowerCase()}.wav`;
+          .toLowerCase()}.mp3`;
 
       if (
         nextBingoAudioPathRef.current ===
@@ -5243,7 +5316,7 @@ function executeBingoVoicePlayback(letter, number, result, myGenerationId, gener
   console.log("🎤 STARTING BINGO VOICE:", result, Date.now());
 
   // 🚀 HOOK INTO THE TIMELINE EVENT TRCKERS BEFORE PLAYBACK BEGINS
-  const targetPath = `/oromo/${String(letter).trim().toLowerCase()}${String(number).trim().toLowerCase()}.wav`;
+  const targetPath = `/oromo/${String(letter).trim().toLowerCase()}${String(number).trim().toLowerCase()}.mp3`;
   const cachedInstance = preloadedVoicesCacheRef.current[targetPath] || activeAudioRef.current;
 
   if (cachedInstance) {
@@ -5523,7 +5596,7 @@ if (
           : "amharic";
 
       playRecordedBingoCall(
-        `/${folder}/notsold.wav`
+        `/${folder}/notsold.mp3`
       );
 
     } else {
@@ -6323,7 +6396,7 @@ if (
           : "amharic";
 
       playRecordedBingoCall(
-        `/${folder}/winner.wav`
+        `/${folder}/winner.mp3`
       );
 
     } else {
@@ -6370,7 +6443,7 @@ if (
         : "amharic";
 
     playRecordedBingoCall(
-      `/${folder}/notwinner.wav`
+      `/${folder}/notwinner.mp3`
     );
 
   } else {

@@ -22,7 +22,7 @@ function getContentType(filePath) {
     ".jpeg": "image/jpeg",
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
-    ".wav": "audio/wav",
+    ".mp3": "audio/mp3",
     ".mp3": "audio/mpeg",
     ".m4a": "audio/mp4",
     ".webp": "image/webp",
