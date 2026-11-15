@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import useHouseHistory, { historyDate } from "./useHouseHistory";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getLocalGames,
@@ -39,8 +40,18 @@ const [selectedPreviousDay, setSelectedPreviousDay] = useState(null);
 const [selectedPreviousDayGames, setSelectedPreviousDayGames] = useState([]);
 const [loadingPreviousDayGames, setLoadingPreviousDayGames] = useState(false);
 const [visiblePreviousDayLogs, setVisiblePreviousDayLogs] = useState(5);
+const [previousDayHasMore, setPreviousDayHasMore] = useState(false);
+const [previousDayError, setPreviousDayError] = useState("");
+
+const previousRequest = useRef(0);
+const previousOffset = useRef(0);
   // Reactive state holders connected to backend / database
-  const [houseGames, setHouseGames] = useState([]);
+  const history = useHouseHistory(
+  id,
+  "https://bingo-backend-ccn6.onrender.com/api"
+);
+
+const houseGames = history.games;
   const [cashiers, setCashiers] = useState([]);
   const [currentHouseUser, setCurrentHouseUser] = useState({ username: id, id: id, name: id });
   const [packageInfo, setPackageInfo] = useState({ totalAmount: 0, remainingAmount: 0 });
@@ -79,6 +90,10 @@ const refreshDashboardData = async () => {
       if (houseRes.ok) {
         const houseData = await houseRes.json();
         setCurrentHouseUser(houseData);
+        setPackageInfo({
+  totalAmount: Number(houseData.total_package ?? 0),
+  remainingAmount: Number(houseData.remaining_package ?? 0),
+});
       }
     } catch (houseError) {
       console.warn(
@@ -119,57 +134,7 @@ const refreshDashboardData = async () => {
     // OFFLINE → INDEXEDDB
     // ============================================================
 
-    try {
-      const gamesRes = await fetch(
-        `https://bingo-backend-ccn6.onrender.com/api/games/house/${id}`
-      );
-
-      if (gamesRes.ok) {
-        const gamesData = await gamesRes.json();
-
-        if (Array.isArray(gamesData)) {
-          setHouseGames(gamesData);
-
-          console.log(
-            "☁️ HOUSE GAMES LOADED FROM SERVER:",
-            gamesData.length
-          );
-        }
-      } else {
-        throw new Error(
-          `Games request failed: ${gamesRes.status}`
-        );
-      }
-
-    } catch (onlineGamesError) {
-
-      console.warn(
-        "📴 INTERNET UNAVAILABLE - LOADING HOUSE GAMES OFFLINE:",
-        onlineGamesError
-      );
-
-      try {
-        const localGames = await getLocalGames(id);
-
-        if (Array.isArray(localGames)) {
-          setHouseGames(localGames);
-
-          console.log(
-            "💾 HOUSE GAMES LOADED FROM OFFLINE DATABASE:",
-            localGames.length
-          );
-        }
-
-      } catch (offlineGamesError) {
-
-        console.error(
-          "❌ OFFLINE GAME HISTORY LOAD FAILED:",
-          offlineGamesError
-        );
-
-        setHouseGames([]);
-      }
-    }
+void history.refresh();
 
    // ============================================================
 // 4. FETCH HOUSE PACKAGE
@@ -179,8 +144,8 @@ const refreshDashboardData = async () => {
 
 try {
   const packageRes = await fetch(
-    `https://bingo-backend-ccn6.onrender.com/api/houses/${id}/package`
-  );
+  `https://bingo-backend-ccn6.onrender.com/api/houses/${id}`
+);
 
   if (packageRes.ok) {
     const pkgData = await packageRes.json();
@@ -1609,8 +1574,18 @@ const previousDaysSummary =
     return acc;
   }, {});
 
-  const sortedDailyGraph = Object.values(dailyGraphData).sort((a, b) => new Date(a.date) - new Date(b.date));
-
+  const sortedDailyGraph = history.summary
+  ? history.summary
+      .map(day => ({
+        date: day.date,
+        totalCardsSold: day.cards,
+        totalCommission: day.net,
+        totalRoundsPlayed: day.games,
+      }))
+      .reverse()
+  : Object.values(dailyGraphData).sort(
+      (a, b) => new Date(a.date) - new Date(b.date)
+    );
   function editCashier(cashier) {
     const cashierUsername = cashier.username || cashier.name || cashier.cashier_name || "";
     const cashierPhone = cashier.phone || cashier.telephone || cashier.mobile || "";
@@ -1961,26 +1936,62 @@ const previousDaysSummary =
 // ============================================================
 // LOAD ONLY SELECTED PREVIOUS DAY GAME LOGS
 // ============================================================
-const loadPreviousDayGames = async (day) => {
+const loadPreviousDayGames = async (day, append = false) => {
   if (!day) return;
 
+  const request = ++previousRequest.current;
+
   setLoadingPreviousDayGames(true);
+  setPreviousDayError("");
+
+  if (!append) {
+    setSelectedPreviousDayGames([]);
+    setPreviousDayHasMore(false);
+    previousOffset.current = 0;
+    setVisiblePreviousDayLogs(5);
+  }
 
   try {
-    const games = sortedHouseGames.filter((game) => {
-      const gameDate = getGameDateParts(game);
+    const page = await history.fetchDay(
+      day.date,
+      append ? previousOffset.current : 0
+    );
 
-      return (
-        gameDate &&
-        gameDate.year === day.year &&
-        gameDate.month === day.month &&
-        gameDate.day === day.day
+    if (request !== previousRequest.current) return;
+
+    setSelectedPreviousDayGames(previous => {
+      const existing = append ? previous : [];
+      const seen = new Set(
+        existing.map(game => String(game.id))
       );
+
+      return [
+        ...existing,
+        ...page.games.filter(
+          game => !seen.has(String(game.id))
+        ),
+      ];
     });
 
-    setSelectedPreviousDayGames(games);
+    previousOffset.current = page.nextOffset;
+    setPreviousDayHasMore(page.hasMore);
+
+    if (append) {
+      setVisiblePreviousDayLogs(
+        count => count + page.games.length
+      );
+    }
+  } catch (error) {
+    if (request === previousRequest.current) {
+      console.error("Previous-day history failed:", error);
+      setPreviousDayError(
+        "History could not load. Please retry."
+      );
+    }
   } finally {
-    setLoadingPreviousDayGames(false);
+    if (request === previousRequest.current) {
+      setLoadingPreviousDayGames(false);
+    }
   }
 };
   return (
@@ -2244,11 +2255,28 @@ const loadPreviousDayGames = async (day) => {
       houseEarned;
   });
 
-  const previousDays =
-    Object.values(previousDaysMap).sort(
-      (a, b) =>
-        new Date(b.date) -
-        new Date(a.date)
+  const todayKey = historyDate();
+
+const todaySummary = history.summary?.find(
+  day => day.date === todayKey
+);
+
+const previousDays = history.summary
+  ? history.summary
+      .filter(day => day.date < todayKey)
+      .map(day => {
+        const [year, month, dayNumber] =
+          day.date.split("-").map(Number);
+
+        return {
+          ...day,
+          year,
+          month,
+          day: dayNumber,
+        };
+      })
+  : Object.values(previousDaysMap).sort(
+      (a, b) => new Date(b.date) - new Date(a.date)
     );
 
   /*
@@ -2256,7 +2284,9 @@ const loadPreviousDayGames = async (day) => {
    *
    * Same calculation as your original code.
    */
-  const todayNet = todayGames.reduce(
+  const todayNet = todaySummary
+  ? todaySummary.net
+  : todayGames.reduce(
     (total, game) => {
       const cartelasCount = Number(
         game.cards_sold ??
@@ -2441,39 +2471,45 @@ const loadPreviousDayGames = async (day) => {
             />
 
             {/* Column 7: Extra Amount NET Total */}
-            <td
-              style={{
-                ...styles.td,
-                color: colors.accentCyan,
-                fontWeight: "800",
-                borderTop: "2px solid #2dd4bf",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {todayGames
-                .reduce((total, game) => {
-                  const cards = Number(
-                    game.cards_sold ??
-                    game.cardsSold ??
-                    game.soldCartelas?.length ??
-                    0
-                  );
-                  const gross = (Number(game.bet) || 50) * cards;
-                  const rate = Number(game.commission) || 15;
-                  const commission = Number(
-                    game.house_commission ??
-                    game.commission_earned ??
-                    game.commissionDeducted ??
-                    gross * (rate / 100)
-                  );
-                  const prize = Math.max(0, gross - commission);
-                  const extra = prize > 0 ? (10 - (prize % 10)) % 10 : 0;
-                  return total + extra;
-                }, 0)
-                .toFixed(2)}{" "}
-              ETB
-            </td>
+<td
+  style={{
+    ...styles.td,
+    color: colors.accentCyan,
+    fontWeight: "800",
+    borderTop: "2px solid #2dd4bf",
+    whiteSpace: "nowrap",
+  }}
+>
+  {(
+    todaySummary
+      ? todaySummary.extra
+      : todayGames.reduce((total, game) => {
+          const cards = Number(
+            game.cards_sold ??
+            game.cardsSold ??
+            game.soldCartelas?.length ??
+            0
+          );
 
+          const gross = (Number(game.bet) || 50) * cards;
+          const rate = Number(game.commission) || 15;
+
+          const commission = Number(
+            game.house_commission ??
+            game.commission_earned ??
+            game.commissionDeducted ??
+            gross * (rate / 100)
+          );
+
+          const prize = Math.max(0, gross - commission);
+          const extra =
+            prize > 0 ? (10 - (prize % 10)) % 10 : 0;
+
+          return total + extra;
+        }, 0)
+  ).toFixed(2)}{" "}
+  ETB
+</td>
             {/* Column 8: House Commission NET Total */}
             <td
               style={{
@@ -2507,52 +2543,48 @@ const loadPreviousDayGames = async (day) => {
          
 {/* ================= TODAY LOG BUTTONS ================= */}
 
-{todayGames.length > 5 && (
-  <div
-    style={{
-      display: "flex",
-      gap: "10px",
-      justifyContent: "center",
-      alignItems: "center",
-      marginTop: "10px",
-      flexWrap: "wrap",
-    }}
-  >
-    {/* SHOW MORE */}
-    {visibleGameLogsCount < todayGames.length && (
-      <button
-        style={styles.showMoreBtn}
-        onClick={() => {
-          setVisibleGameLogsCount((prev) =>
-            Math.min(
-              todayGames.length,
-              prev + 10
-            )
+<div
+  style={{
+    display: "flex",
+    gap: "10px",
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: "10px",
+    flexWrap: "wrap",
+  }}
+>
+  {(visibleGameLogsCount < todayGames.length ||
+    history.hasMore) && (
+    <button
+      style={styles.showMoreBtn}
+      disabled={history.loading}
+      onClick={async () => {
+        if (visibleGameLogsCount < todayGames.length) {
+          setVisibleGameLogsCount(count =>
+            Math.min(count + 10, todayGames.length)
           );
-        }}
-      >
-        {`Show More Logs (${
-          todayGames.length -
-          visibleGameLogsCount
-        } remaining)`}
-      </button>
-    )}
+        } else {
+          await history.loadMore();
+          setVisibleGameLogsCount(count => count + 25);
+        }
+      }}
+    >
+      {history.loading
+        ? "Loading..."
+        : "Show More Logs"}
+    </button>
+  )}
 
-    {/* HIDE MORE */}
-    {visibleGameLogsCount > 5 && (
-      <button
-        style={styles.showMoreBtn}
-        onClick={() => {
-          setVisibleGameLogsCount((prev) =>
-            Math.max(5, prev - 10)
-          );
-        }}
-      >
-        Hide More Logs
-      </button>
-    )}
-  </div>
-)}
+  {visibleGameLogsCount > 5 && (
+    <button
+      style={styles.showMoreBtn}
+      onClick={() => setVisibleGameLogsCount(5)}
+    >
+      Hide More Logs
+    </button>
+  )}
+</div>
+
       
 
       {/* ================= PREVIOUS DAYS ================= */}
@@ -2730,7 +2762,21 @@ const loadPreviousDayGames = async (day) => {
         </thead>
 
         <tbody>
-         {loadingPreviousDayGames ? (
+         {previousDayError ? (
+  <tr>
+    <td colSpan={6} style={styles.td}>
+      {previousDayError}
+      <button
+        onClick={() =>
+          loadPreviousDayGames(selectedPreviousDay)
+        }
+      >
+        Retry
+      </button>
+    </td>
+  </tr>
+) : loadingPreviousDayGames &&
+    selectedPreviousDayGames.length === 0 ? (
   <tr>
     <td
       colSpan="6"
@@ -2858,31 +2904,44 @@ const loadPreviousDayGames = async (day) => {
 
     {/* SHOW MORE / HIDE MORE */}
 
-    {selectedPreviousDayGames.length > 5 && (
-      <button
-        style={styles.showMoreBtn}
-        onClick={() => {
-          if (
-            visiblePreviousDayLogs >=
-            selectedPreviousDayGames.length
-          ) {
-            setVisiblePreviousDayLogs(5);
-          } else {
-            setVisiblePreviousDayLogs(
-              (prev) => prev + 10
-            );
-          }
-        }}
-      >
-        {visiblePreviousDayLogs >=
+    {(visiblePreviousDayLogs < selectedPreviousDayGames.length ||
+  previousDayHasMore) && (
+  <button
+    style={styles.showMoreBtn}
+    disabled={loadingPreviousDayGames}
+    onClick={() => {
+      if (
+        visiblePreviousDayLogs <
         selectedPreviousDayGames.length
-          ? "Hide More"
-          : `Show More (${
-              selectedPreviousDayGames.length -
-              visiblePreviousDayLogs
-            } remaining)`}
-      </button>
-    )}
+      ) {
+        setVisiblePreviousDayLogs(count =>
+          Math.min(
+            count + 10,
+            selectedPreviousDayGames.length
+          )
+        );
+      } else {
+        void loadPreviousDayGames(
+          selectedPreviousDay,
+          true
+        );
+      }
+    }}
+  >
+    {loadingPreviousDayGames
+      ? "Loading..."
+      : "Show More Logs"}
+  </button>
+)}
+
+{visiblePreviousDayLogs > 5 && (
+  <button
+    style={styles.showMoreBtn}
+    onClick={() => setVisiblePreviousDayLogs(5)}
+  >
+    Hide More
+  </button>
+)}
   </div>
 )}
     
