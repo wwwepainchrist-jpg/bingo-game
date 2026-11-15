@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getLocalGames,
@@ -7,6 +7,13 @@ import {
   getLocalPackage,
   saveLocalPackage,
 } from "../offline/offlineService";
+const ethiopiaDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Africa/Addis_Ababa",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export default function HouseDashboard() {
   const { id } = useParams(); 
   const navigate = useNavigate();
@@ -980,13 +987,12 @@ const getGameTimestamp = (game) => {
     : timestamp;
 };
 
-const sortedHouseGames = [...houseGames].sort(
-  (a, b) => {
-    return (
-      getGameTimestamp(b) -
-      getGameTimestamp(a)
-    );
-  }
+const sortedHouseGames = useMemo(
+  () =>
+    [...houseGames].sort(
+      (a, b) => getGameTimestamp(b) - getGameTimestamp(a)
+    ),
+  [houseGames]
 );
 
 
@@ -1004,13 +1010,7 @@ const getEthiopiaDateParts = (dateValue) => {
     return null;
   }
 
-  const parts =
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "Africa/Addis_Ababa",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
+  const parts = ethiopiaDateFormatter.formatToParts(date);
 
   return {
     year: Number(
