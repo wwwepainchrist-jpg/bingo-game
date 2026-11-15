@@ -990,7 +990,7 @@ const getGameTimestamp = (game) => {
 const sortedHouseGames = useMemo(
   () =>
     [...houseGames].sort(
-      (a, b) => getGameTimestamp(b) - getGameTimestamp(a)
+      (a, b) => getGameTimestamp(b) - getGameTimestamp(a) 
     ),
   [houseGames]
 );
@@ -1967,32 +1967,18 @@ const loadPreviousDayGames = async (day) => {
   setLoadingPreviousDayGames(true);
 
   try {
-    const response = await fetch(
-      `http://localhost:5000/api/games/house/${encodeURIComponent(
-        id
-      )}/date/${day.date}`
-    );
+    const games = sortedHouseGames.filter((game) => {
+      const gameDate = getGameDateParts(game);
 
-    if (!response.ok) {
-      throw new Error(
-        `Previous day games request failed: ${response.status}`
+      return (
+        gameDate &&
+        gameDate.year === day.year &&
+        gameDate.month === day.month &&
+        gameDate.day === day.day
       );
-    }
+    });
 
-    const data = await response.json();
-
-    if (Array.isArray(data)) {
-      setSelectedPreviousDayGames(data);
-    } else {
-      setSelectedPreviousDayGames([]);
-    }
-  } catch (error) {
-    console.error(
-      "❌ FAILED TO LOAD PREVIOUS DAY GAMES:",
-      error
-    );
-
-    setSelectedPreviousDayGames([]);
+    setSelectedPreviousDayGames(games);
   } finally {
     setLoadingPreviousDayGames(false);
   }
