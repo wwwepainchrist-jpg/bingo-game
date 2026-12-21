@@ -2,10 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import "./Login.css";
 import { useLanguage } from "../context/LanguageContext";
-import {
-  saveOfflineLogin,
-  verifyOfflineLogin,
-} from "../offline/offlineService";
+import { API_URL } from "../config";
 export default function Login() {
   const navigate = useNavigate();
 
@@ -39,7 +36,7 @@ useEffect(() => {
   setUsername("");
   setPassword("");
 }, []);
-const API_URL = "https://bingo-backend-ccn6.onrender.com/api";
+
 
 
  
@@ -103,194 +100,55 @@ async function login() {
     console.log("✅ LOGIN SUCCESS:", user);
     console.log("👤 ROLE:", user.role);
 
-    // ========================================================
-    // 💾 SAVE ONLINE LOGIN FOR FUTURE OFFLINE LOGIN
-    // ========================================================
-
-    try {
-      await saveOfflineLogin(
-        username.trim(),
-        password,
-        user
-      );
-
-      console.log(
-        "💾 LOGIN CREDENTIALS SAVED FOR OFFLINE USE"
-      );
-    } catch (offlineLoginSaveError) {
-      console.error(
-        "⚠️ FAILED TO SAVE OFFLINE LOGIN:",
-        offlineLoginSaveError
-      );
-
-      // IMPORTANT:
-      // Online login still continues normally.
-    }
-
     // 💾 SAVE CURRENT USER
-    localStorage.setItem(
-      "currentUser",
-      JSON.stringify(user)
-    );
+localStorage.setItem(
+  "currentUser",
+  JSON.stringify(user)
+);
 
-    // ========================================================
-    // 🚀 NAVIGATION
-    // ========================================================
+// ========================================================
+// 🚀 NAVIGATION
+// ========================================================
 
-    if (user.role === "Super Admin") {
-      navigate("/super-admin", {
-        replace: true,
-      });
+if (user.role === "Super Admin") {
+  navigate("/super-admin", {
+    replace: true,
+  });
 
-    } else if (user.role === "House Admin") {
-      navigate(
-        `/house-dashboard/${user.house_id}`,
-        {
-          replace: true,
-        }
-      );
+} else if (user.role === "House Admin") {
+  navigate(`/house-dashboard/${user.house_id}`, {
+    replace: true,
+  });
 
-    } else if (user.role === "Agent") {
-      navigate(
-        `/agent-dashboard/${user.username}`,
-        {
-          replace: true,
-        }
-      );
+} else if (user.role === "Agent") {
+  navigate(`/agent-dashboard/${user.username}`, {
+    replace: true,
+  });
 
-    } else if (user.role === "Cashier") {
-      navigate(
-        `/cashier-dashboard/${user.username}`,
-        {
-          replace: true,
-        }
-      );
+} else if (user.role === "Cashier") {
+  navigate(`/cashier-dashboard/${user.username}`, {
+    replace: true,
+  });
 
-    } else {
-      alert(
-        "Unknown role: " + user.role
-      );
-    }
-
-  } catch (err) {
-
-    // ========================================================
-    // 📴 SERVER UNAVAILABLE
-    // ========================================================
-
-    console.warn(
-      "📴 SERVER LOGIN FAILED - TRYING OFFLINE LOGIN:",
-      err
-    );
-
-    try {
-      const offlineUser =
-        await verifyOfflineLogin(
-          username.trim(),
-          password
-        );
-
-      if (!offlineUser) {
-        alert(
-          "Cannot connect to server and no valid offline login was found."
-        );
-
-        return;
-      }
-
-      console.log(
-        "✅ OFFLINE LOGIN SUCCESS:",
-        offlineUser
-      );
-
-      // 💾 Restore current user
-      localStorage.setItem(
-        "currentUser",
-        JSON.stringify(offlineUser)
-      );
-
-      console.log(
-        "📴 USING SAVED OFFLINE USER:",
-        offlineUser.username
-      );
-
-      // ======================================================
-      // 🚀 SAME ROLE NAVIGATION AS ONLINE LOGIN
-      // ======================================================
-
-      if (
-        offlineUser.role ===
-        "Super Admin"
-      ) {
-
-        navigate("/super-admin", {
-          replace: true,
-        });
-
-      } else if (
-        offlineUser.role ===
-        "House Admin"
-      ) {
-
-        navigate(
-          `/house-dashboard/${offlineUser.house_id}`,
-          {
-            replace: true,
-          }
-        );
-
-      } else if (
-        offlineUser.role ===
-        "Agent"
-      ) {
-
-        navigate(
-          `/agent-dashboard/${offlineUser.username}`,
-          {
-            replace: true,
-          }
-        );
-
-      } else if (
-        offlineUser.role ===
-        "Cashier"
-      ) {
-
-        navigate(
-          `/cashier-dashboard/${offlineUser.username}`,
-          {
-            replace: true,
-          }
-        );
-
-      } else {
-
-        alert(
-          "Unknown role: " +
-          offlineUser.role
-        );
-      }
-
-    } catch (offlineLoginError) {
-
-      console.error(
-        "❌ OFFLINE LOGIN FAILED:",
-        offlineLoginError
-      );
-
-      alert(
-        "Offline login failed."
-      );
-    }
-
-  } finally {
-
-    loginLockRef.current = false;
-
-    setLoggingIn(false);
-  }
+} else {
+  alert("Unknown role: " + user.role);
 }
 
+} catch (err) {
+
+  console.error("❌ LOGIN REQUEST FAILED:", err);
+
+  alert(
+    "Unable to connect to the server. Please check your internet connection and try again."
+  );
+
+} finally {
+
+  loginLockRef.current = false;
+  setLoggingIn(false);
+
+}
+}
   async function handlePasswordChange() {
     if (!changeUsername || !currentPassword || !newPassword) {
       alert("Please fill in all fields.");

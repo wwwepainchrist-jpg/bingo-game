@@ -1,0 +1,940 @@
+/* Main page */
+
+.dashboard-container.cashier-reference {
+  display: block !important;
+  width: 100% !important;
+  min-height: 100svh !important;
+  margin: 0 !important;
+  padding: 54px 34px 12px !important;
+  background: #202a38 !important;
+  color: #ffffff;
+  font-family: Arial, Helvetica, sans-serif !important;
+  font-size: 13px;
+  box-sizing: border-box;
+  overflow-x: auto;
+}
+
+.cashier-reference .csv-layout {
+  display: grid;
+  grid-template-columns: 400px 100px 130px;
+  align-items: start;
+  column-gap: 4px;
+  width: max-content;
+  max-width: 100%;
+  margin: 0;
+}
+
+.csv-layout *,
+.csv-layout *::before,
+.csv-layout *::after {
+  box-sizing: border-box;
+}
+
+/* 200 cards in 10 columns */
+
+.csv-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+}
+
+.csv-layout button.csv-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 28px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #44494e;
+  border-radius: 2px;
+  background: #303538;
+  color: #ffffff;
+  font: 800 16px/1 Arial, Helvetica, sans-serif;
+  cursor: pointer;
+  box-shadow: none;
+  transform: none;
+}
+
+.csv-layout button.csv-cell:hover:not(:disabled) {
+  background: #424a50;
+}
+
+.csv-layout button.csv-cell.csv-selected {
+  background: #00a3d3;
+  border-color: #00c5ff;
+}
+
+.csv-layout button.csv-cell.csv-sold {
+  background: #007bff;
+  border-color: #429fff;
+}
+
+.csv-layout button.csv-cell:disabled {
+  cursor: not-allowed;
+}
+
+/* Settings beside the cards */
+
+.csv-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 38px;
+}
+
+.csv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  color: #ffffff;
+  font: 600 10px/1.2 Arial, Helvetica, sans-serif;
+}
+
+.csv-field input,
+.csv-field select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 4px 5px;
+  border: 1px solid #4b5563;
+  border-radius: 3px;
+  background: #374151;
+  color: #ffffff;
+  font: 400 10px/1.2 Arial, Helvetica, sans-serif;
+  text-align: left;
+}
+
+.csv-field input::placeholder {
+  color: #c5cbd3;
+}
+
+.csv-field input[readonly] {
+  cursor: default;
+}
+
+/* Bet controls */
+
+.csv-bet {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 22px;
+  min-height: 24px;
+  border: 1px solid #4b5563;
+  border-radius: 3px;
+  background: #374151;
+}
+
+.csv-bet button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #ffffff;
+  font: 700 15px Arial, sans-serif;
+  cursor: pointer;
+}
+
+.csv-bet output {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  color: #ffffff;
+  font: 600 11px Arial, sans-serif;
+}
+
+/* Create and reset */
+
+.csv-actions {
+  display: grid;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.csv-actions button {
+  min-height: 24px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 1px;
+  color: #ffffff;
+  font: 700 11px/1.2 Arial, Helvetica, sans-serif;
+  cursor: pointer;
+}
+
+.csv-create {
+  background: #00a3d3;
+}
+
+.csv-reset {
+  background: #ff0808;
+}
+
+.csv-layout button:disabled:not(.csv-cell),
+.csv-field input:disabled,
+.csv-field select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.csv-selection-count {
+  color: #c7d2df;
+  font-size: 10px;
+  text-align: center;
+}
+
+.csv-error {
+  margin: 0;
+  color: #ffb0b0;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* Finance, QR and Back */
+
+.csv-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.csv-tools button {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #c7d2df;
+  font: 400 10px Arial, sans-serif;
+  cursor: pointer;
+}
+
+/* Pattern preview */
+
+.csv-preview {
+  width: 130px;
+  margin-top: 80px;
+}
+
+.csv-pattern {
+  width: 130px;
+  border: 1px solid #00517e;
+  background: #00517e;
+}
+
+.csv-pattern-header {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  height: 21px;
+  background: #00517e;
+  color: #ffffff;
+  text-align: center;
+  font: 800 8px Arial, sans-serif;
+}
+
+.csv-pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  height: 108px;
+  gap: 1px;
+  background: #00517e;
+}
+
+.csv-pattern-grid > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+}
+
+.csv-dot {
+  display: block;
+  width: 65%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #00a3d3;
+}
+
+.csv-dot.csv-free-dot {
+  background: #ffd400;
+}
+
+.csv-preview p {
+  margin: 6px 0 0;
+  color: #c7d2df;
+  font: 400 9px/1.3 Arial, sans-serif;
+  text-align: center;
+}
+
+.csv-layout :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Preserve existing finance and QR interfaces */
+
+.cashier-reference > .dashboard-wrapper,
+.cashier-reference .dashboard-header {
+  display: contents !important;
+}
+
+.cashier-reference .header-top,
+.cashier-reference .header-stats,
+.cashier-reference .header-actions,
+.cashier-reference .dashboard-grid,
+.cashier-reference .cashier-legacy-patterns {
+  display: none !important;
+}
+
+.cashier-reference .finance-panel {
+  position: fixed !important;
+  top: 6svh;
+  left: 0;
+  right: 0;
+  transform: none;
+  z-index: 1000000;
+  width: min(1000px, 94vw) !important;
+  max-height: 88svh;
+  margin: 0 auto !important;
+  padding: 18px !important;
+  overflow: auto;
+  border: 1px solid #5d7089;
+  border-radius: 10px;
+  background: #202a38 !important;
+  box-shadow: 0 0 0 100vmax #0009;
+}
+
+.cashier-reference .csv-close-finance {
+  position: fixed;
+  z-index: 1000002;
+  right: 12px;
+  top: 12px;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid #777777;
+  border-radius: 6px;
+  background: #202a38;
+  color: #ffffff;
+  font-size: 26px;
+  cursor: pointer;
+}
+
+/* Phone layout */
+
+@media (max-width: 720px) {
+  .dashboard-container.cashier-reference {
+    padding: 16px 10px !important;
+  }
+
+  .cashier-reference .csv-layout {
+    grid-template-columns: minmax(300px, 400px) 120px;
+    max-width: none;
+    row-gap: 14px;
+  }
+
+  .csv-settings {
+    padding-top: 0;
+  }
+
+  .csv-preview {
+    grid-column: 2;
+    grid-row: 1;
+    margin-top: 430px;
+    width: 120px;
+  }
+
+  .csv-pattern {
+    width: 120px;
+  }
+}
+
+/* Enlarge the cashier layout */
+
+.dashboard-container.cashier-reference {
+  padding: 16px 24px !important;
+}
+
+.cashier-reference main.csv-layout {
+  width: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr) 220px 200px;
+  gap: 16px;
+}
+
+/* Show 10 rows of 10 cards, then scroll */
+
+.cashier-reference .csv-cards {
+  --csv-card-height: clamp(
+    28px,
+    calc((100svh - 100px) / 10),
+    80px
+  );
+  --csv-card-gap: 6px;
+
+  min-width: 0;
+
+  height: calc(
+    var(--csv-card-height) * 10 +
+    var(--csv-card-gap) * 9
+  );
+
+  padding-right: 4px;
+  overflow-y: scroll;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-color: #00a3d3 #171b22;
+}
+
+.cashier-reference .csv-cards .csv-grid {
+  height: auto;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-rows: repeat(20, var(--csv-card-height));
+  gap: var(--csv-card-gap);
+}
+
+.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+  height: 100%;
+  font-size: clamp(18px, 2vw, 36px);
+}
+
+/* Visible scrollbar */
+
+.cashier-reference .csv-cards::-webkit-scrollbar {
+  width: 12px;
+}
+
+.cashier-reference .csv-cards::-webkit-scrollbar-track {
+  background: #171b22;
+}
+
+.cashier-reference .csv-cards::-webkit-scrollbar-thumb {
+  background: #00a3d3;
+  border: 2px solid #171b22;
+  border-radius: 8px;
+}
+
+/* Larger settings */
+
+.cashier-reference .csv-settings {
+  padding-top: 0;
+  gap: 12px;
+}
+
+.cashier-reference .csv-field {
+  font-size: 14px;
+}
+
+.cashier-reference .csv-field input,
+.cashier-reference .csv-field select {
+  height: 36px;
+  font-size: 14px;
+}
+
+.cashier-reference .csv-bet {
+  min-height: 36px;
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+}
+
+.cashier-reference .csv-bet button {
+  font-size: 22px;
+}
+
+.cashier-reference .csv-bet output {
+  font-size: 18px;
+}
+
+.cashier-reference .csv-actions button {
+  min-height: 40px;
+  font-size: 16px;
+}
+
+.cashier-reference .csv-preview {
+  width: 200px;
+  margin-top: 0;
+}
+
+.cashier-reference .csv-pattern {
+  width: 200px;
+}
+
+.cashier-reference .csv-pattern-header {
+  height: 36px;
+  font-size: 22px;
+}
+
+.cashier-reference .csv-pattern-grid {
+  height: 190px;
+}
+
+/* Phones and smaller screens */
+
+@media (max-width: 900px) {
+  .dashboard-container.cashier-reference {
+    padding: 12px !important;
+  }
+
+  .cashier-reference main.csv-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cashier-reference main.csv-layout .csv-cards button.csv-cell {
+    font-size: clamp(12px, 3.7vw, 20px);
+  }
+
+  .cashier-reference .csv-preview {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 0;
+    justify-self: center;
+  }
+}
+/* Large cashier layout */
+
+body div.dashboard-container.cashier-reference {
+  position: relative;
+  padding: 60px 50px 24px clamp(24px, 7.5vw, 145px) !important;
+  background: #202a38 !important;
+  border: 2px solid #3b414a;
+  border-radius: 15px;
+}
+
+.dashboard-container.cashier-reference main.csv-layout {
+  width: 100%;
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr) 250px 350px;
+  column-gap: 16px;
+  align-items: start;
+}
+
+/* Large cards: first 100 visible */
+
+.dashboard-container.cashier-reference .csv-cards {
+  --cashier-card-height: clamp(
+    40px,
+    calc((100svh - 180px) / 10),
+    76px
+  );
+
+  min-width: 0;
+  height: calc(var(--cashier-card-height) * 10 + 72px);
+  padding-right: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-color: #929292 #202a38;
+}
+
+.dashboard-container.cashier-reference .csv-cards .csv-grid {
+  height: auto;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-rows: repeat(20, var(--cashier-card-height));
+  gap: 8px;
+}
+
+.dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+  height: 100%;
+  border: 1px solid #44484d;
+  border-radius: 6px;
+  background: #333333;
+  color: #ffffff;
+  font: 800 clamp(22px, 2.1vw, 42px)/1 Arial, Helvetica, sans-serif;
+}
+
+.dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell.csv-sold,
+.dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell.csv-selected {
+  background: #00a3d3;
+  border-color: #00a3d3;
+}
+
+.dashboard-container.cashier-reference .csv-cards::-webkit-scrollbar {
+  width: 12px;
+}
+
+.dashboard-container.cashier-reference .csv-cards::-webkit-scrollbar-track {
+  background: #202a38;
+}
+
+.dashboard-container.cashier-reference .csv-cards::-webkit-scrollbar-thumb {
+  background: #929292;
+  border: 2px solid #202a38;
+  border-radius: 8px;
+}
+
+/* Middle settings panel */
+
+.dashboard-container.cashier-reference .csv-settings {
+  padding-top: 154px;
+  gap: 22px;
+}
+
+.dashboard-container.cashier-reference .csv-field {
+  font-size: 14px;
+  font-weight: 700;
+  gap: 8px;
+}
+
+.dashboard-container.cashier-reference .csv-field input,
+.dashboard-container.cashier-reference .csv-field select {
+  height: 42px;
+  padding: 9px 10px;
+  border: 1px solid #4b5563;
+  border-radius: 8px;
+  background: #374151;
+  color: #ffffff;
+  font: 400 14px/1.2 Arial, Helvetica, sans-serif;
+}
+
+.dashboard-container.cashier-reference .csv-bet {
+  min-height: 42px;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  background: #e8f0fe;
+  border: 1px solid #b8c4d8;
+  border-radius: 8px;
+}
+
+.dashboard-container.cashier-reference .csv-bet button {
+  color: #152033;
+  font-size: 22px;
+}
+
+.dashboard-container.cashier-reference .csv-bet output {
+  color: #152033;
+  font-size: 18px;
+}
+
+/* Keep keyboard card entry below the main actions */
+
+.dashboard-container.cashier-reference .csv-settings > form.csv-field {
+  order: 3;
+}
+
+.dashboard-container.cashier-reference .csv-selection-count,
+.dashboard-container.cashier-reference .csv-error {
+  order: 2;
+}
+
+.dashboard-container.cashier-reference .csv-tools {
+  order: 4;
+}
+
+.dashboard-container.cashier-reference .csv-actions {
+  order: 1;
+  width: calc(100% + 20px);
+  margin: 88px -10px 0;
+  gap: 16px;
+}
+
+.dashboard-container.cashier-reference .csv-actions button {
+  min-height: 42px;
+  border-radius: 4px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.dashboard-container.cashier-reference .csv-actions .csv-create {
+  background: #00a3d3;
+}
+
+.dashboard-container.cashier-reference .csv-actions .csv-reset {
+  background: #ff0808;
+}
+
+/* Larger pattern preview */
+
+.dashboard-container.cashier-reference .csv-preview {
+  width: 350px;
+  margin-top: 216px;
+}
+
+.dashboard-container.cashier-reference .csv-pattern {
+  width: 350px;
+  border: 3px solid #00517e !important;
+  border-radius: 0;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-header {
+  height: 48px;
+  background: #00517e !important;
+  color: #ffffff;
+  font: 800 16px Arial, Helvetica, sans-serif;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-grid {
+  height: 296px;
+  gap: 2px;
+  background: #00517e !important;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-grid > div {
+  background: #ffffff !important;
+}
+
+.dashboard-container.cashier-reference .csv-dot {
+  width: 48%;
+  background: #00a3d3;
+}
+
+.dashboard-container.cashier-reference .csv-dot.csv-free-dot {
+  background: #ffd400;
+}
+
+.dashboard-container.cashier-reference .csv-preview p {
+  font-size: 12px;
+}
+
+/* Top-right History button */
+
+.dashboard-container.cashier-reference .csv-tools .csv-history-button {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 256px;
+  min-height: 68px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 24px;
+  background: #6b7280;
+  color: #000000;
+  font: 800 32px Arial, Helvetica, sans-serif;
+}
+
+/* Smaller computers */
+
+@media (max-width: 1350px) {
+  body div.dashboard-container.cashier-reference {
+    padding: 100px 24px 20px !important;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout {
+    grid-template-columns: minmax(0, 1fr) 200px 220px;
+    gap: 12px;
+  }
+
+  .dashboard-container.cashier-reference .csv-cards {
+    --cashier-card-height: clamp(
+      36px,
+      calc((100svh - 220px) / 10),
+      64px
+    );
+  }
+
+  .dashboard-container.cashier-reference .csv-settings {
+    padding-top: 0;
+    gap: 14px;
+  }
+
+  .dashboard-container.cashier-reference .csv-actions {
+    width: 100%;
+    margin: 4px 0 0;
+  }
+
+  .dashboard-container.cashier-reference .csv-preview {
+    width: 220px;
+    margin-top: 100px;
+  }
+
+  .dashboard-container.cashier-reference .csv-pattern {
+    width: 220px;
+  }
+
+  .dashboard-container.cashier-reference .csv-pattern-grid {
+    height: 190px;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+    font-size: clamp(18px, 2vw, 30px);
+  }
+}
+
+/* Phones */
+
+@media (max-width: 900px) {
+  body div.dashboard-container.cashier-reference {
+    padding: 16px !important;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-container.cashier-reference .csv-cards {
+    --cashier-card-height: 48px;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+    font-size: clamp(12px, 3.4vw, 20px);
+  }
+
+  .dashboard-container.cashier-reference .csv-settings {
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+  }
+
+  .dashboard-container.cashier-reference .csv-preview {
+    grid-column: 1;
+    grid-row: auto;
+    width: min(100%, 350px);
+    margin: 0 auto;
+  }
+
+  .dashboard-container.cashier-reference .csv-pattern {
+    width: 100%;
+  }
+
+  .dashboard-container.cashier-reference .csv-pattern-grid {
+    height: auto;
+    aspect-ratio: 344 / 296;
+  }
+
+  .dashboard-container.cashier-reference .csv-tools .csv-history-button {
+    position: static;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 8px;
+    font-size: 20px;
+  }
+}
+
+/* Let the whole page scroll */
+
+body div.dashboard-container.cashier-reference {
+  height: auto !important;
+  max-height: none !important;
+  padding: 48px 12px 24px !important;
+  overflow: visible !important;
+}
+
+/* Cards, settings and preview beside each other */
+
+.dashboard-container.cashier-reference main.csv-layout {
+  width: 90vw;
+  max-width: 100%;
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(180px, 14vw)
+    minmax(230px, 18vw);
+  column-gap: clamp(8px, 0.6vw, 16px);
+  align-items: start;
+}
+
+/* Remove the scrollbar beside the numbers */
+
+.dashboard-container.cashier-reference .csv-cards {
+  height: auto !important;
+  max-height: none !important;
+  padding-right: 0;
+  overflow: visible !important;
+  scrollbar-gutter: auto !important;
+}
+
+.dashboard-container.cashier-reference .csv-cards .csv-grid {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-rows: repeat(20, clamp(40px, 3.6vw, 64px));
+  gap: 6px;
+}
+
+.dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+  height: 100%;
+  font-size: clamp(18px, 2.1vw, 36px);
+}
+
+/* Compact controls so the buttons stay visible */
+
+.dashboard-container.cashier-reference .csv-settings {
+  padding-top: 60px;
+  margin-top: 0;
+  gap: 12px;
+}
+
+.dashboard-container.cashier-reference .csv-field {
+  font-size: 13px;
+  gap: 5px;
+}
+
+.dashboard-container.cashier-reference .csv-field input,
+.dashboard-container.cashier-reference .csv-field select {
+  height: 36px;
+  font-size: 13px;
+}
+
+.dashboard-container.cashier-reference .csv-bet {
+  min-height: 36px;
+}
+
+.dashboard-container.cashier-reference .csv-actions {
+  width: 100%;
+  margin: 12px 0 0;
+  gap: 10px;
+}
+
+.dashboard-container.cashier-reference .csv-actions button {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+/* Pattern preview */
+
+.dashboard-container.cashier-reference .csv-preview {
+  width: 100%;
+  margin-top: 130px;
+}
+
+.dashboard-container.cashier-reference .csv-pattern {
+  width: 100%;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-header {
+  height: 36px;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-grid {
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.dashboard-container.cashier-reference .csv-pattern-grid > div {
+  background: #ffffff !important;
+}
+
+/* Phones */
+
+@media (max-width: 900px) {
+  body div.dashboard-container.cashier-reference {
+    padding: 12px !important;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-container.cashier-reference .csv-cards .csv-grid {
+    grid-template-rows: repeat(20, 42px);
+    gap: 4px;
+  }
+
+  .dashboard-container.cashier-reference main.csv-layout .csv-cards button.csv-cell {
+    font-size: clamp(12px, 3.5vw, 20px);
+  }
+
+  .dashboard-container.cashier-reference .csv-settings {
+    padding-top: 0;
+  }
+
+  .dashboard-container.cashier-reference .csv-preview {
+    width: min(100%, 300px);
+    margin: 0 auto;
+  }
+}

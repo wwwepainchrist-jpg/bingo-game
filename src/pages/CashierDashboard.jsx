@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { QRCodeCanvas } from "qrcode.react";
 import "./CashierDashboard.css";
+import CashierDashboardView from "./CashierDashboardView";
 import { useLanguage } from "../context/LanguageContext";
 import { API_URL } from "../config";
 import {
@@ -61,6 +62,21 @@ export default function CashierDashboard() {
   const { t } = useLanguage();
 
   const [bet, setBet] = useState(25);
+  const cashierSpeedKey =
+  `cashier_call_speed_${
+    localStorage.getItem("logged_in_cashier") || id
+  }`;
+
+const [cashierCallSpeed, setCashierCallSpeed] = useState(5);
+
+useEffect(() => {
+  const saved = localStorage.getItem(cashierSpeedKey);
+  const value = saved === null ? 5 : Number(saved);
+
+  setCashierCallSpeed(
+    Number.isFinite(value) && value >= 0 ? value : 5
+  );
+}, [cashierSpeedKey]);
   useEffect(() => {
 
   const saved = localStorage.getItem(
@@ -1930,6 +1946,7 @@ console.log(
   }
 
   startingGameRef.current = true;
+  setStartClicked(true);
 
   console.log("🚀 START GAME LOCKED");
 
@@ -2271,45 +2288,26 @@ console.log(
   "⏱️ START TIMING → GET AUTHENTIC CARTELAS"
 );
 
-const authenticCartelaResponse =
-  await fetch(
-    `${API_URL}/games/${encodeURIComponent(gameId)}/sold-cartelas`,
-    {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    }
+let authenticCartelaData;
+
+if (Array.isArray(result.soldCartelas)) {
+  authenticCartelaData = {
+    success: true,
+    soldCartelas: result.soldCartelas,
+  };
+} else {
+  const authenticCartelaResponse = await fetch(
+    `${API_URL}/games/${encodeURIComponent(gameId)}/sold-cartelas`
   );
 
-console.log(
-  "⏱️ GET AUTHENTIC CARTELAS:",
-  (
-    performance.now() -
-    authenticCartelaStart
-  ).toFixed(0),
-  "ms"
-);
-        console.log(
-          "🔐 AUTHENTIC CARTELA RESPONSE:",
-          authenticCartelaResponse.status,
-          authenticCartelaResponse.statusText
-        );
+  if (!authenticCartelaResponse.ok) {
+    throw new Error(
+      `Could not load sold cartelas: HTTP ${authenticCartelaResponse.status}`
+    );
+  }
 
-        if (
-          !authenticCartelaResponse.ok
-        ) {
-          const errorText =
-            await authenticCartelaResponse.text();
-
-          throw new Error(
-            `Could not load authentic sold cartelas: HTTP ${authenticCartelaResponse.status} ${errorText}`
-          );
-        }
-
-        const authenticCartelaData =
-          await authenticCartelaResponse.json();
-
+  authenticCartelaData = await authenticCartelaResponse.json();
+}
         if (
           !authenticCartelaData ||
           !authenticCartelaData.success
@@ -3380,17 +3378,93 @@ useEffect(() => {
       : "http://localhost:5173/select-cartela";
 
   return (
-    <div
-      className="dashboard-container"
-      style={{
-        ...localeFontStyle,
-        display: "flex",
-        flexDirection: "column",
-        minHeight: "100vh",
-        padding: "4px",
-        boxSizing: "border-box"
-      }}
+    <div className="dashboard-container cashier-reference">
+  <CashierDashboardView
+    soldCartelas={soldCartelas}
+    selectedCartela={selectedCartela}
+    bet={bet}
+    winningPatternCount={winningPatternCount}
+    gameStarted={gameStarted}
+    starting={startClicked}
+    insufficient={isInsufficientPackage}
+    loading={loading}
+
+    keyboardInput={keyboardInput}
+    onKeyboardChange={setKeyboardInput}
+    onKeyboardSubmit={handleKeyboardSubmit}
+
+    onChooseCard={num => {
+      if (soldCartelas.includes(num)) {
+        toggleSoldCartela(num);
+      } else {
+        setSelectedCartela(num);
+        sellCartela(num);
+      }
+    }}
+
+    onDecreaseBet={handleDecreaseBet}
+    onIncreaseBet={handleIncreaseBet}
+
+    onPatternChange={value => {
+      if (gameStarted || startingGameRef.current) return;
+
+      const count =
+        value === "FULL_HOUSE" ? value : Number(value);
+
+      setWinningPatternCount(count);
+
+      localStorage.setItem(
+        `winning_pattern_count_${id}`,
+        String(count)
+      );
+    }}
+
+    callSpeed={cashierCallSpeed}
+    onSpeedChange={value => {
+      setCashierCallSpeed(value);
+      localStorage.setItem(cashierSpeedKey, String(value));
+    }}
+
+   onCreate={() => {
+  if (
+    startingGameRef.current ||
+    startClicked ||
+    isInsufficientPackage
+  ) {
+    return;
+  }
+
+  setStartClicked(true);
+  startGame();
+}}
+    onReset={() => {
+      setSoldCartelas([]);
+      setSelectedCartela(null);
+    }}
+
+    onShowFinance={() => {
+      setShowFinance(open => !open);
+      setShowQrModal(false);
+    }}
+
+    onShowQr={() => {
+      setShowQrModal(true);
+      setShowFinance(false);
+    }}
+
+    onBack={() => navigate("/")}
+  />
+
+  {showFinance && (
+    <button
+      type="button"
+      className="csv-close-finance"
+      onClick={() => setShowFinance(false)}
+      aria-label="Close finance"
     >
+      ×
+    </button>
+  )}
       <div
         className="dashboard-wrapper"
         style={{
@@ -4711,11 +4785,15 @@ useEffect(() => {
           </div>
         </div>
 {/* WINNING PATTERN REQUIREMENT - SHOW / HIDE */}
+{/* WINNING PATTERN REQUIREMENT - SHOW / HIDE */}
 <div
+  className="cashier-legacy-patterns"
   style={{
     marginTop: "8px",
     padding: "0",
     background: "rgba(15, 23, 42, 0.85)",
+
+
     border: "1px solid rgba(56, 189, 248, 0.35)",
     borderRadius: "10px",
     boxSizing: "border-box",

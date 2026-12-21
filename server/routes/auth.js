@@ -1,5 +1,5 @@
 const express = require("express");
-
+const bcrypt = require("bcryptjs");
 const router = express.Router();
 const pool = require("../db");
 
@@ -210,18 +210,28 @@ console.log(
       // Current system uses plain-text
       // passwords in the database.
       // --------------------------------
-      if (user.password !== password) {
+      const storedPassword = user.password;
 
-        console.log(
-          "❌ LOGIN FAILED: WRONG PASSWORD"
-        );
+const isBcrypt =
+  typeof storedPassword === "string" &&
+  /^\$2[aby]\$/.test(storedPassword);
 
-        return res.status(401).json({
-          success: false,
-          message: "Wrong username or password",
-        });
+const passwordValid =
+  typeof password === "string" &&
+  password.length > 0 &&
+  (isBcrypt
+    ? await bcrypt.compare(password, storedPassword)
+    : storedPassword === password);
 
-      }
+if (!passwordValid) {
+  console.log("❌ LOGIN FAILED: WRONG PASSWORD");
+
+  return res.status(401).json({
+    success: false,
+    message: "Wrong username or password",
+  });
+}
+      
 
       // --------------------------------
       // NEVER send password to browser

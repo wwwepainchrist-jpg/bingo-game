@@ -4,6 +4,8 @@ import { useLanguage } from "../context/LanguageContext";
 import { API_URL } from "../config";
 import "./BingoGame.css";
 import { io } from "socket.io-client";
+import BingoGameView from "./BingoGameView";
+import useShuffleControl from "./useShuffleControl";
 import {
   saveCalledBallOffline,
   saveGameOffline,
@@ -1008,15 +1010,48 @@ function getSavedCashierVoice() {
   const [game, setGame] = useState(() => {
   const initialVoice = getSavedCashierVoice();
 
+  const matchesRoute =
+    passedGame &&
+    String(passedGame.game_id ?? passedGame.id) === String(id);
+
+  const initialGame = matchesRoute ? passedGame : {};
+
   return {
-    prize: "00 Birr",
+    ...initialGame,
+
     id: id || "101",
-    soldCartelas: passedGame?.soldCartelas || [],
+    game_id: id,
+
+    prize:
+      initialGame.prize ??
+      initialGame.netIncome ??
+      "00 Birr",
+
+    cashier:
+      initialGame.cashier ??
+      initialGame.cashier_id,
+
+    house:
+      initialGame.house ??
+      initialGame.house_id,
+
+    commissionDeducted:
+      initialGame.commissionDeducted ??
+      initialGame.commission_deducted ??
+      initialGame.house_commission,
+
+    soldCartelas:
+      initialGame.soldCartelas ??
+      initialGame.sold_cartelas ??
+      [],
+
     voiceMode: initialVoice,
+
     speechLang:
       initialVoice === "recorded-oromo"
         ? "om-ET"
         : "en-US",
+
     language: "en",
   };
 });
@@ -1245,6 +1280,15 @@ const audioLoadingRef = useRef(false);
   const stateRef = useRef({ called, paused, speed, current, game });
   const [volume, setVolume] = useState(0.7);
   const volumeRef = useRef(0.7);
+  const {
+  isShuffling,
+  startShuffle,
+  stopShuffle,
+} = useShuffleControl({
+  canShuffle: paused,
+  volume,
+  onBlink: setBlinkingNumber,
+});
  const [audioCurrentTime, setAudioCurrentTime] = useState(0);
 const [audioDuration, setAudioDuration] = useState(0);
 const preloadedVoicesCacheRef = useRef({}); // Tracks { [path]: audioObject }
@@ -1341,7 +1385,7 @@ const SHUFFLE_PLAYED_KEY = "bingo_shuffle_played";
 const pendingBingoCallRef = useRef(null);
 const playPauseActionRef = useRef(0);
 // Add this near your other useRef allocations at the top
-const globalAudioInstanceRef = useRef(null);
+
 const verificationInProgressRef = useRef(false);
 const resumeAfterGenerationRef = useRef(false);
 const [voiceDepth, setVoiceDepth] = useState(() => {
@@ -2926,7 +2970,12 @@ function resetNextBingoPreload() {
 // Reuse downloaded WAV files from IndexedDB
 // ============================================================
 
-const audioBlobRequests = new Map();
+const audioBlobRequests = useRef(new Map()).current;
+
+function validRecording(blob) {
+  return blob instanceof Blob && blob.size > 0 &&
+    /^(audio\/|application\/octet-stream)/i.test(blob.type);
+}
 
 async function getOrDownloadAudioBlob(path) {
   // Prevent duplicate downloads of the same recording
@@ -2939,7 +2988,7 @@ async function getOrDownloadAudioBlob(path) {
     try {
       const savedAudio = await offlineDB.audioFiles.get(path);
 
-      if (savedAudio?.blob instanceof Blob && savedAudio.blob.size > 0) {
+      if (validRecording(savedAudio?.blob)) {
         console.log("💾 USING SAVED AUDIO:", path);
         return savedAudio.blob;
       }
@@ -2960,8 +3009,8 @@ async function getOrDownloadAudioBlob(path) {
 
     const blob = await response.blob();
 
-    if (!blob || blob.size === 0) {
-      throw new Error(`Downloaded audio is empty: ${path}`);
+    if (!validRecording(blob)) {
+      throw new Error(`Invalid audio response: ${path}`);
     }
 
     // 3. Save the WAV file for future games
@@ -3000,147 +3049,43 @@ async function getOrDownloadAudioBlob(path) {
 
 
 // Prevent duplicate preparation of the same recording
-const bingoPreloadRequests = new Map();
+const bingoPreloadRequests = useRef(new Set()).current;
+useEffect(() => () => {
+  bingoPreloadRequests.clear();
+  for (const audio of Object.values(preloadedVoicesCacheRef.current)) releaseRecording(audio);
+  preloadedVoicesCacheRef.current = {};
+}, []);
 
-function preloadNextBingoVoice(letter, number) {
-  const letterName = String(letter).trim().toLowerCase();
-  const numberName = String(number).trim();
-  const path = `/oromo/${letterName}${numberName}.mp3`;
-
-  if (preloadedVoicesCacheRef.current[path]) {
-    console.log("🎵 NEXT VOICE ALREADY PRELOADED:", path);
-    return;
-  }
-
-  if (bingoPreloadRequests.has(path)) {
-    return;
-  }
-
-  const preloadTask = (async () => {
-    let audio = null;
-    let objectUrl = null;
-
-    try {
-      console.log("💾 PREPARING AUDIO FROM PERSISTENT STORAGE:", path);
-
-      // Read from IndexedDB, or download and save if not present
-      const blob = await getOrDownloadAudioBlob(path);
-
-      if (!blob || blob.size === 0) {
-        throw new Error("Audio file is empty: " + path);
-      }
-
-      objectUrl = URL.createObjectURL(blob);
-
-      audio = new Audio();
-      audio.preload = "auto";
-      audio.src = objectUrl;
-      audio._bingoObjectUrl = objectUrl;
-
-      const selectedVolume = Number(volumeRef.current);
-      audio.volume = Math.max(
-        0,
-        Math.min(1, Number.isFinite(selectedVolume) ? selectedVolume : 1)
-      );
-
-      const selectedSpeed = Number(voiceSpeedRef.current);
-      audio.playbackRate = Math.max(
-        0.5,
-        Math.min(2.0, Number.isFinite(selectedSpeed) ? selectedSpeed : 1)
-      );
-
-      audio.defaultPlaybackRate = audio.playbackRate;
-
-      // Keep the same small in-memory cache limit
-      const cachedPaths = Object.keys(preloadedVoicesCacheRef.current);
-
-      while (cachedPaths.length >= 3) {
-        const oldestPath = cachedPaths.shift();
-        const oldAudio = preloadedVoicesCacheRef.current[oldestPath];
-
-        if (oldAudio) {
-          try {
-            oldAudio.pause();
-            oldAudio.removeAttribute("src");
-            oldAudio.load();
-          } catch (error) {}
-
-          delete preloadedVoicesCacheRef.current[oldestPath];
-        }
-      }
-
-      preloadedVoicesCacheRef.current[path] = audio;
-
-      console.log("📦 PRELOADING PERSISTENT AUDIO:", path);
-
-      audio.oncanplay = () => {
-        console.log("✅ PERSISTENT AUDIO READY:", path);
-      };
-
-      audio.onloadeddata = () => {
-        console.log("📥 PERSISTENT AUDIO DATA LOADED:", path);
-      };
-
-      audio.onerror = (error) => {
-        console.error("❌ PERSISTENT AUDIO PRELOAD FAILED:", path, error);
-
-        if (preloadedVoicesCacheRef.current[path] === audio) {
-          delete preloadedVoicesCacheRef.current[path];
-        }
-
-        try {
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
-          URL.revokeObjectURL(objectUrl);
-        } catch (e) {}
-      };
-
-      audio.load();
-
-    } catch (error) {
-      console.error(
-        "⚠️ PERSISTENT AUDIO PRELOAD FAILED — USING ORIGINAL URL:",
-        path,
-        error
-      );
-
-      // Preserve the original online playback as a fallback
-      audio = new Audio();
-      audio.preload = "auto";
-      audio.src = path;
-
-      const selectedVolume = Number(volumeRef.current);
-      audio.volume = Math.max(
-        0,
-        Math.min(1, Number.isFinite(selectedVolume) ? selectedVolume : 1)
-      );
-
-      const selectedSpeed = Number(voiceSpeedRef.current);
-      audio.playbackRate = Math.max(
-        0.5,
-        Math.min(2.0, Number.isFinite(selectedSpeed) ? selectedSpeed : 1)
-      );
-
-      audio.defaultPlaybackRate = audio.playbackRate;
-
-      preloadedVoicesCacheRef.current[path] = audio;
-
-      audio.onerror = () => {
-        if (preloadedVoicesCacheRef.current[path] === audio) {
-          delete preloadedVoicesCacheRef.current[path];
-        }
-      };
-
-      audio.load();
+async function preloadNextBingoVoice(letter, number) {
+  const path = numberPath(letter, number);
+  const cache = preloadedVoicesCacheRef.current;
+  if (cache[path] || bingoPreloadRequests.has(path)) return;
+  bingoPreloadRequests.add(path);
+  try {
+    const blob = await getOrDownloadAudioBlob(path);
+    if (cache !== preloadedVoicesCacheRef.current || pendingBingoCallRef.current?.path === path) return;
+    const keys = Object.keys(cache);
+    while (keys.length >= 3) {
+      const key = keys.shift();
+      releaseRecording(cache[key]);
+      delete cache[key];
     }
-  })();
-
-  bingoPreloadRequests.set(path, preloadTask);
-
-  preloadTask.finally(() => {
+    const audio = new Audio();
+    cache[path] = audio;
+    audio.onerror = () => {
+      if (cache[path] !== audio) return;
+      delete cache[path];
+      releaseRecording(audio);
+    };
+    audio.preload = "auto";
+    audio._bingoObjectUrl = URL.createObjectURL(blob);
+    audio.src = audio._bingoObjectUrl;
+    audio.load();
+  } catch (error) {
+    console.warn("Voice preload unavailable", path, error);
+  } finally {
     bingoPreloadRequests.delete(path);
-  });
+  }
 }
 
 // ============================================================
@@ -3154,685 +3099,132 @@ function preloadNextBingoVoice(letter, number) {
 // Prevents obsolete audio generations from starting new draws.
 // ============================================================
 
-async function playRecordedBingoCall(
-  letter,
-  number,
-  onComplete = () => {},
-  resumeTime = 0,
-  preloadedAudioParam = null
-) {
-  const generationId = ++audioGenerationRef.current;
+const cancelRecordingRef = useRef(null);
 
-  const completeName =
-    `${String(letter).trim().toLowerCase()}${String(number).trim().toLowerCase()}`;
+function numberPath(letter, number) {
+  const mode = stateRef.current.game?.voiceMode;
+  const folder = /^voice[2-6]$/.test(mode) ? mode : "oromo";
+  return `/${folder}/${String(letter).trim().toLowerCase()}${number}.mp3`;
+}
 
-  console.log(
-    "📞 playRecordedBingoCall ENTER:",
-    completeName,
-    Date.now()
-  );
+function releaseRecording(audio) {
+  audio.onended = audio.onerror = audio.ontimeupdate = null;
+  audio.oncanplaythrough = audio.onloadedmetadata = audio.ondurationchange = null;
+  audio.pause();
+  if (audio._bingoObjectUrl) {
+    URL.revokeObjectURL(audio._bingoObjectUrl);
+    audio._bingoObjectUrl = null;
+  }
+  audio.removeAttribute("src");
+  audio.load();
+}
 
-  console.log(
-    "🎯 NEW AUDIO GENERATION:",
-    generationId,
-    letter,
-    number
-  );
+// Only advancing media time resets the deadline. Repeated waiting, stalled
+// and timeupdate events at the same position cannot keep a call alive.
+function playAttempt(path, offset, cached) {
+  return new Promise((resolve) => {
+    const audio = cached || new Audio();
+    activeAudioRef.current = audio;
+    let timer;
+    let position = offset;
+    let settled = false;
+    function finish(status) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (activeAudioRef.current === audio) activeAudioRef.current = null;
+      if (cancelRecordingRef.current === cancel) cancelRecordingRef.current = null;
+      releaseRecording(audio);
+      resolve({status, position});
+    }
+    function cancel() { finish("cancelled"); }
+    cancelRecordingRef.current = cancel;
+    function arm() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (audio.ended) finish("ended");
+        else if (audio.currentTime > position) progress();
+        else finish("stalled");
+      }, 4000);
+    }
+    function progress() {
+      if (settled || audio.currentTime <= position) return;
+      position = audio.currentTime;
+      setAudioCurrentTime(position);
+      arm();
+    }
+    function failed(error) {
+      if (error?.name === "NotAllowedError") finish("blocked");
+      else if (audio.error?.code === 4 || error?.name === "NotSupportedError") finish("unsupported");
+      else finish("failed");
+    }
+    audio.onended = () => finish("ended");
+    audio.onerror = failed;
+    audio.ontimeupdate = progress;
+    audio.ondurationchange = audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration)) setAudioDuration(audio.duration);
+    };
+    try {
+      if (!cached) audio.src = path;
+      audio.volume = Math.min(1, Math.max(0, Number(volumeRef.current ?? 1)));
+      audio.playbackRate = Math.min(2, Math.max(0.5, Number(voiceSpeedRef.current) || 1));
+      audio.defaultPlaybackRate = audio.playbackRate;
+      if (offset) audio.currentTime = offset;
+      setAudioCurrentTime(offset);
+      setAudioDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+      arm();
+      Promise.resolve(audio.play()).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  });
+}
 
-  // ============================================================
-  // LOCK CURRENT BALL
-  // ============================================================
-
-  pendingBingoCallRef.current = {
-    letter,
-    number,
-    result: `${letter} ${number}`,
-  };
-
-  // ============================================================
-  // PAUSE CHECK
-  // ============================================================
-
-  if (stateRef.current.paused) {
-    console.log(
-      "⏸️ GAME PAUSED — ABORTING PLAYBACK LIFE CYCLE CONTEXT"
-    );
-
+async function playRecordedBingoCall(letter, number, onComplete = () => {}, resumeTime = 0, resumePath) {
+  if (stateRef.current.paused) return;
+  const id = ++audioGenerationRef.current;
+  cancelRecordingRef.current?.();
+  const current = () => id === audioGenerationRef.current && !stateRef.current.paused;
+  const path = resumePath || numberPath(letter, number);
+  const fallback = "/oromo/" + path.split("/").pop();
+  let offset = resumeTime;
+  const sources = path === fallback ? [path] : [path, fallback];
+  let status;
+  for (const src of sources) {
+    if (src !== path) offset = 0;
+    pendingBingoCallRef.current = {letter, number, path: src, result: `${letter} ${number}`};
+    const cached = preloadedVoicesCacheRef.current[src];
+    delete preloadedVoicesCacheRef.current[src];
+    if (cached && cached.readyState < 3) releaseRecording(cached);
+    const ready = cached?.readyState >= 3 ? cached : null;
+    const attempts = src === path ? 2 : 1;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const preload = attempt === 0 ? ready : null;
+      const result = await playAttempt(src, offset, preload);
+      if (!current() || result.status === "cancelled") return;
+      status = result.status;
+      if (status === "ended" || status === "blocked") break;
+      console.warn("Announcement playback", status, src, result.position);
+      if (status === "unsupported" && !preload) break;
+      offset = result.position;
+    }
+    if (status === "ended" || status === "blocked") break;
+  }
+  if (!current()) return;
+  pendingBingoCallRef.current = null;
+  if (status === "blocked") {
+    pausedAudioRef.current = {letter, number, time: 0};
+    stateRef.current.paused = true;
     isDrawingBallRef.current = false;
+    setPaused(true);
+    alert("Browser blocked audio. Press Play to retry this number.");
     return;
   }
-
-  // ============================================================
-  // STOP OLD AUDIO
-  // ============================================================
-
-  const oldAudio = activeAudioRef.current;
-
-  if (oldAudio && !oldAudio.ended) {
-    console.error(
-      "🚨 AUDIO INTERRUPTED BEFORE FINISHING!",
-      "\n🎵 CUT PATH URL:",
-      oldAudio.src,
-      "\n⏱️ TIME POSITION WHEN CUT:",
-      Number(oldAudio.currentTime || 0).toFixed(2),
-      "seconds"
-    );
-
-    try {
-      oldAudio.pause();
-      oldAudio.onended = null;
-      oldAudio.onerror = null;
-    } catch (error) {
-      console.warn("⚠️ OLD AUDIO STOP ERROR:", error);
-    }
-  }
-
-  // ============================================================
-  // 🎙️ SELECT VOICE FOLDER
-  // ============================================================
-
-  const voiceFolderMap = {
-    "recorded-oromo": "oromo",
-    voice2: "voice2",
-    voice3: "voice3",
-    voice4: "voice4",
-    voice5: "voice5",
-    voice6: "voice6",
-  };
-
-  const selectedVoice =
-    game?.voiceMode || "recorded-oromo";
-
-  const folder =
-    voiceFolderMap[selectedVoice] || "oromo";
-
-  const letterName =
-    String(letter).trim().toLowerCase();
-
-  const numberName =
-    String(number).trim().toLowerCase();
-
-  const finalPath =
-    `/${folder}/${letterName}${numberName}.mp3`;
-
-  console.log("🎙️ SELECTED BINGO VOICE:", {
-    selectedVoice,
-    folder,
-    file: `${letterName}${numberName}.mp3`,
-    finalPath,
-  });
-
-  try {
-    // ============================================================
-    // ♻️ CHECK PRELOADED AUDIO CACHE
-    // ============================================================
-
-    let preloadedAudio = null;
-
-    const cachedAudioInstance =
-      preloadedVoicesCacheRef.current[finalPath];
-
-    console.log("🔎 DICTIONARY CACHE PRELOAD CHECK:", {
-      finalPath,
-      audioExistsInMap: !!cachedAudioInstance,
-      readyState: cachedAudioInstance?.readyState ?? null,
-    });
-
-    if (
-      cachedAudioInstance &&
-      cachedAudioInstance.readyState === 4
-    ) {
-      preloadedAudio = cachedAudioInstance;
-
-      console.log(
-        "♻️ USING PRELOADED BINGO VOICE FROM CACHE MAP:",
-        finalPath,
-        "readyState:",
-        preloadedAudio.readyState
-      );
-
-      delete preloadedVoicesCacheRef.current[finalPath];
-
-    } else {
-      console.log(
-        "📦 NO MATCHING READY AUDIO IN CACHE MAP:",
-        finalPath
-      );
-
-      if (cachedAudioInstance) {
-        delete preloadedVoicesCacheRef.current[finalPath];
-      }
-    }
-
-    // ============================================================
-    // 📦 SEND AUDIO TO PLAYBACK ENGINE
-    // ============================================================
-
-    console.log(
-      "📦 SENDING TO playCompleteRecording:",
-      completeName,
-      "preloaded:",
-      !!preloadedAudio,
-      "readyState:",
-      preloadedAudio?.readyState ?? "none",
-      Date.now()
-    );
-
-    // ============================================================
-    // ▶️ PLAY AUDIO
-    // ============================================================
-
-    const result = await playCompleteRecording(
-      finalPath,
-      () => {
-        console.log(
-          "🔔 DIRECT AUDIO COMPLETION:",
-          completeName
-        );
-      },
-      resumeTime,
-      preloadedAudio
-    );
-
-    // ============================================================
-    // 🔐 GENERATION SAFETY
-    // NEVER FORCE ANOTHER DRAW FROM AN OLD GENERATION
-    // ============================================================
-
-    if (generationId !== audioGenerationRef.current) {
-      console.log(
-        "🛑 OBSOLETE AUDIO GENERATION BLOCKED:",
-        generationId,
-        "CURRENT:",
-        audioGenerationRef.current,
-        "BALL:",
-        completeName
-      );
-
-      // A newer generation or pause/resume action owns
-      // the playback timeline.
-      // Do NOT call generateNumber() here.
-      // Do NOT call onComplete() here.
-
-      return;
-    }
-
-    // ============================================================
-    // ⏸️ PAUSED RESULT
-    // ============================================================
-
-    if (
-      result?.paused ||
-      stateRef.current.paused
-    ) {
-      console.log(
-        "⏸️ CALL WAITING FOR RESUME:",
-        completeName
-      );
-
-      isDrawingBallRef.current = false;
-
-      return;
-    }
-
-    // ============================================================
-    // ✅ AUDIO COMPLETED
-    // ============================================================
-
-    if (result?.completed) {
-      console.log(
-        "✅ BINGO VOICE FINISHED:",
-        completeName
-      );
-
-      onComplete();
-    }
-
-  } catch (error) {
-    console.error(
-      "❌ CRITICAL ANNOUNCER ROUTING REJECTION:",
-      error
-    );
-
-    // ============================================================
-    // 🔐 DO NOT LET AN OLD GENERATION ADVANCE THE GAME
-    // ============================================================
-
-    if (
-      generationId !== audioGenerationRef.current ||
-      stateRef.current.paused
-    ) {
-      console.log(
-        "🛑 STALE OR PAUSED AUDIO ERROR BLOCKED:",
-        generationId,
-        "CURRENT:",
-        audioGenerationRef.current
-      );
-
-      return;
-    }
-
-    // Current generation failed.
-    // Release the drawing lock and allow the existing
-    // completion handler to manage the next step.
-    isDrawingBallRef.current = false;
-
-    onComplete();
-  }
+  if (status !== "ended") console.error("No playable recording for", letter, number);
+  onComplete();
 }
 
 
-
-
-
-
-
-function playCompleteRecording(
-  path,
-  onFinished = () => {},
-  resumeTime = 0,
-  preloadedAudio = null
-) {
-  return new Promise((resolve, reject) => {
-
-    const completeName =
-      typeof path === "string"
-        ? path.split("/").pop()
-        : "unknown-audio";
-
-    const generationId = audioGenerationRef.current;
-
-    if (stateRef.current.paused) {
-      resolve({ paused: true, completed: false });
-      return;
-    }
-
-    if (generationId !== audioGenerationRef.current) {
-      resolve({ cancelled: true, completed: false });
-      return;
-    }
-
-    let audio;
-
-    if (preloadedAudio) {
-      audio = preloadedAudio;
-      globalAudioInstanceRef.current = audio;
-    } else {
-      if (!globalAudioInstanceRef.current) {
-        globalAudioInstanceRef.current = new Audio();
-        globalAudioInstanceRef.current.preload = "auto";
-      }
-
-      audio = globalAudioInstanceRef.current;
-    }
-
-    let finished = false;
-    let started = false;
-    let watchdogTimer = null;
-
-    // =====================================================
-    // CLEANUP
-    // =====================================================
-
-    const cleanup = () => {
-      if (finished) return;
-
-      finished = true;
-
-      if (watchdogTimer !== null) {
-        clearTimeout(watchdogTimer);
-        watchdogTimer = null;
-      }
-
-      if (activeAudioRef.current === audio) {
-        activeAudioRef.current = null;
-      }
-
-      audio.onended = null;
-      audio.onerror = null;
-      audio.onpause = null;
-      audio.onwaiting = null;
-      audio.onstalled = null;
-      audio.oncanplay = null;
-      audio.onplaying = null;
-      audio.onloadstart = null;
-      audio.ontimeupdate = null;
-      audio.ondurationchange = null;
-      audio.onloadedmetadata = null;
-
-      try {
-        audio.pause();
-      } catch (e) {}
-
-      if (generationId === audioGenerationRef.current) {
-        setAudioCurrentTime(0);
-        setAudioDuration(0);
-      }
-    };
-
-    // =====================================================
-    // SAFE COMPLETION
-    // =====================================================
-
-    const completePlayback = (result) => {
-      if (finished) return;
-
-      cleanup();
-
-      try {
-        onFinished();
-      } catch (error) {
-        console.error("AUDIO COMPLETION CALLBACK ERROR:", error);
-      }
-
-      resolve(result);
-    };
-
-    // =====================================================
-    // WATCHDOG
-    // =====================================================
-
-    const armWatchdog = (delay, reason) => {
-      if (finished) return;
-
-      if (watchdogTimer !== null) {
-        clearTimeout(watchdogTimer);
-      }
-
-      watchdogTimer = setTimeout(() => {
-
-        if (finished) return;
-
-        if (stateRef.current.paused) {
-          cleanup();
-          resolve({ paused: true, completed: false });
-          return;
-        }
-
-        if (generationId !== audioGenerationRef.current) {
-          cleanup();
-          resolve({ cancelled: true, completed: false });
-          return;
-        }
-
-        console.error(
-          "🚨 AUDIO WATCHDOG RECOVERY:",
-          completeName,
-          reason,
-          "currentTime:",
-          audio.currentTime,
-          "readyState:",
-          audio.readyState,
-          "networkState:",
-          audio.networkState
-        );
-
-        // The current audio cannot recover.
-        // Release it and allow the next bingo call.
-        completePlayback({
-          completed: true,
-          recovered: true
-        });
-
-      }, delay);
-    };
-
-    // =====================================================
-    // INITIAL HANDLERS
-    // =====================================================
-
-    audio.onended = () => {
-
-      console.log("✅ VOICE FINISHED:", completeName);
-
-      completePlayback({
-        completed: true,
-        recovered: false
-      });
-    };
-
-    audio.onerror = (error) => {
-
-      if (finished) return;
-
-      console.error(
-        "❌ VOICE AUDIO ERROR:",
-        path,
-        error,
-        audio.error
-      );
-
-      if (stateRef.current.paused) {
-        cleanup();
-        resolve({ paused: true, completed: false });
-        return;
-      }
-
-      if (generationId !== audioGenerationRef.current) {
-        cleanup();
-        resolve({ cancelled: true, completed: false });
-        return;
-      }
-
-      cleanup();
-      reject(new Error(`Could not play ${path}`));
-    };
-
-    // =====================================================
-    // AUDIO WAITING
-    // =====================================================
-
-    audio.onwaiting = () => {
-
-      console.warn(
-        "⏳ AUDIO WAITING:",
-        completeName,
-        "time:",
-        audio.currentTime
-      );
-
-      armWatchdog(8000, "WAITING");
-    };
-
-    // =====================================================
-    // AUDIO STALLED
-    // =====================================================
-
-    audio.onstalled = () => {
-
-      console.warn(
-        "🚨 AUDIO STALLED:",
-        completeName,
-        "time:",
-        audio.currentTime
-      );
-
-      armWatchdog(8000, "STALLED");
-    };
-
-    // =====================================================
-    // PLAYBACK PROGRESS
-    // =====================================================
-
-    audio.onplaying = () => {
-      console.log("▶️ AUDIO PLAYING:", completeName);
-
-      armWatchdog(10000, "NO PLAYBACK PROGRESS");
-    };
-
-    audio.ontimeupdate = () => {
-
-      if (finished) return;
-
-      setAudioCurrentTime(audio.currentTime || 0);
-
-      if (!audio.paused && !audio.ended) {
-        armWatchdog(10000, "PLAYBACK PROGRESS STOPPED");
-      }
-    };
-
-    audio.ondurationchange = () => {
-      if (Number.isFinite(audio.duration)) {
-        setAudioDuration(audio.duration);
-      }
-    };
-
-    audio.onloadedmetadata = () => {
-      if (Number.isFinite(audio.duration)) {
-        setAudioDuration(audio.duration);
-      }
-    };
-
-    audio.oncanplay = () => {
-      console.log(
-        "✅ CAN PLAY:",
-        completeName,
-        "readyState:",
-        audio.readyState
-      );
-
-      startPlayback();
-    };
-
-    // =====================================================
-    // START PLAYBACK
-    // =====================================================
-
-    const startPlayback = () => {
-
-      if (finished || started) return;
-
-      if (stateRef.current.paused) {
-        cleanup();
-        resolve({ paused: true, completed: false });
-        return;
-      }
-
-      if (generationId !== audioGenerationRef.current) {
-        cleanup();
-        resolve({ cancelled: true, completed: false });
-        return;
-      }
-
-      started = true;
-
-      if (resumeTime > 0) {
-        try {
-          audio.currentTime = Number(resumeTime);
-        } catch (e) {}
-      }
-
-      console.log(
-        "🚀 STARTING RECORDED VOICE:",
-        completeName
-      );
-
-      armWatchdog(10000, "PLAYBACK NEVER STARTED");
-
-      try {
-
-        const playPromise = audio.play();
-
-        if (playPromise !== undefined) {
-
-          playPromise.then(() => {
-
-            if (finished) return;
-
-            console.log(
-              "▶️ AUDIO ACTUALLY PLAYING:",
-              completeName
-            );
-
-            if (Number.isFinite(audio.duration)) {
-              setAudioDuration(audio.duration);
-            }
-
-            armWatchdog(10000, "PLAYBACK PROGRESS STOPPED");
-
-          }).catch((error) => {
-
-            if (finished) return;
-
-            if (error.name === "AbortError") {
-              cleanup();
-              resolve({
-                paused: true,
-                completed: false
-              });
-              return;
-            }
-
-            console.error(
-              "❌ AUDIO PLAY PROMISE ERROR:",
-              completeName,
-              error
-            );
-
-            cleanup();
-            reject(error);
-          });
-        }
-
-      } catch (error) {
-
-        cleanup();
-        reject(error);
-      }
-    };
-
-    // =====================================================
-    // LOAD AUDIO
-    // =====================================================
-
-    audio.onloadstart = () => {
-      console.log("📥 AUDIO LOAD START:", completeName);
-    };
-
-    activeAudioRef.current = audio;
-
-    if (audio.duration && Number.isFinite(audio.duration)) {
-      setAudioDuration(audio.duration);
-    } else {
-      setAudioDuration(0);
-    }
-
-    setAudioCurrentTime(resumeTime);
-
-    const selectedVolume = Number(volumeRef.current);
-
-    audio.volume = Math.max(
-      0,
-      Math.min(1, Number.isFinite(selectedVolume) ? selectedVolume : 1)
-    );
-
-    const selectedSpeed = Number(voiceSpeedRef.current);
-
-    audio.playbackRate = Math.max(
-      0.5,
-      Math.min(2, Number.isFinite(selectedSpeed) ? selectedSpeed : 1)
-    );
-
-    audio.defaultPlaybackRate = audio.playbackRate;
-
-    // Maximum wait for initial loading.
-    armWatchdog(15000, "INITIAL AUDIO LOAD TIMEOUT");
-
-    if (!preloadedAudio) {
-      audio.src = path;
-      audio.preload = "auto";
-      audio.load();
-    }
-
-    if (audio.readyState >= 3) {
-      startPlayback();
-    }
-
-  });
-}
-
-
-    // end of playCompleteRecording
 
   // ==========================================================
   // 🎵 VERIFICATION AUDIO
@@ -4063,6 +3455,9 @@ function playShuffleSound(onFinished = () => {}) {
 
    
 function stopAllActiveAudio() {
+  audioGenerationRef.current++;
+  cancelRecordingRef.current?.();
+  stopShuffle();
 
   if (audioTimeoutRef.current) {
     clearTimeout(audioTimeoutRef.current);
@@ -4117,120 +3512,16 @@ function speakBallSequence(
     onSequenceFinished
   );
 }
-function updateRunningCallInterval() {
-  const audio = activeAudioRef.current;
 
-  if (!audio || !(audio instanceof HTMLAudioElement)) {
-    return;
-  }
-
-  /*
-   * Cancel the old timer.
-   */
-  if (loopTimeoutRef.current !== null) {
-    clearTimeout(loopTimeoutRef.current);
-    loopTimeoutRef.current = null;
-  }
-
-  if (callIntervalTimerRef.current !== null) {
-    clearTimeout(callIntervalTimerRef.current);
-    callIntervalTimerRef.current = null;
-  }
-
-  /*
-   * Read the NEW value immediately.
-   */
-  const interval =
-    Number(callIntervalRef.current);
-
-  const duration =
-    Number(audio.duration || 0);
-
-  const currentTime =
-    Number(audio.currentTime || 0);
-
-  if (!duration) {
-    return;
-  }
-
-  /*
-   * How much voice is still playing.
-   */
-  const remainingMs =
-    Math.max(
-      0,
-      (duration - currentTime) * 1000
-    );
-
-  let delayMs;
-
-  if (interval >= 0) {
-    delayMs =
-      remainingMs +
-      (interval * 1000);
-  } else {
-    delayMs =
-      Math.max(
-        0,
-        remainingMs +
-        (interval * 1000)
-      );
-  }
-
-  console.log(
-    "🔄 INTERVAL CHANGED WHILE RUNNING:",
-    interval,
-    "SECONDS"
-  );
-
-  console.log(
-    "🎵 AUDIO REMAINING:",
-    (remainingMs / 1000).toFixed(2),
-    "SECONDS"
-  );
-
-  console.log(
-    "🚀 NEW NEXT-CALL DELAY:",
-    (delayMs / 1000).toFixed(2),
-    "SECONDS"
-  );
-
-  /*
-   * SCHEDULE NEXT NUMBER
-   */
-  loopTimeoutRef.current =
-    setTimeout(() => {
-      loopTimeoutRef.current =
-        null;
-
-    if (stateRef.current.paused) {
-  console.log("⏸️ PAUSED DURING CALL — KEEPING BALL PENDING");
-
-  isDrawingBallRef.current = false;
-
-  // Keep the ball so PLAY can resume it
-  resumeAfterGenerationRef.current = false;
-
-  return;
-}
-
-      console.log(
-        "🚀 UPDATED INTERVAL: STARTING NEXT NUMBER"
-      );
-
-      isDrawingBallRef.current =
-        false;
-
-      generateNumber();
-    }, delayMs);
-}
 
 function announceLetsGo(callback) {
   playRecordedAudio("letsgo", callback);
 }
 
  
-const togglePlayPause = () => {
+
+  const togglePlayPause = () => {
+  stopShuffle();
   const actionId = ++playPauseActionRef.current;
   const isCurrentlyPaused = stateRef.current.paused;
 
@@ -4269,29 +3560,12 @@ const togglePlayPause = () => {
       const currentTime = Number(audio.currentTime) || 0;
       console.log("⏸️ PAUSING ACTIVE ANNOUNCER VOICE ELEMENT:", audio.src, "AT POSITION:", currentTime);
       
-      const currentBallStr = stateRef.current.current || "";
-const parts = currentBallStr.trim().split(/\s+/);
-
-const extractedLetter = parts[0] || "";
-const extractedNumber = Number(parts[1]) || 0;
-
-console.log(
-  "💾 PAUSE SNAPSHOT:",
-  extractedLetter,
-  extractedNumber,
-  currentTime
-);
-
       pausedAudioRef.current = {
-        audio,
-        letter: extractedLetter,
-        number: extractedNumber,
+        ...pendingBingoCallRef.current,
         time: currentTime,
       };
-
-      try {
-        audio.pause();
-      } catch (error) {}
+      audioGenerationRef.current++;
+      cancelRecordingRef.current?.();
       
       isDrawingBallRef.current = false;
       return;
@@ -4314,70 +3588,10 @@ console.log(
   stateRef.current.paused = false;
   setPaused(false);
 
- // 🎰 ONLY FIRST PLAY OF NEW GAME
-if (firstGamePlayRef.current) {
-  startRandomBingoBlink();
-}
-
-  // 🎵 INITIAL MATCH LAUNCH GATING RESTRUCTURE
-  if (!hasPlayedShuffleRef.current) {
-    hasPlayedShuffleRef.current = true;
-    sessionStorage.setItem("bingo_shuffle_played", "true");
-    sessionStorage.removeItem("paused_shuffle_timestamp"); 
-
-    console.log("🚀 INITIAL MATCH LAUNCH: FIRING SHUFFLE TRACK ONLY");
-
-    // ✅ FIX: Fire the shuffle track, but do NOT call generateNumber() here!
-    // The number generator is now passed safely as a completion hook inside playShuffleSound.
-   playShuffleSound(() => {
-  console.log("🏁 SHUFFLE AUDIO FINISHED");
-
-  // 🛑 STOP RANDOM NUMBER BLINKING
-  stopRandomBingoBlink();
-
-  if (stateRef.current.paused) {
-    console.log("⏸️ GAME IS PAUSED - NOT GENERATING NUMBER");
-    return;
-  }
-
-  console.log("🎯 GENERATING NUMBER 1 NOW");
-
-  isDrawingBallRef.current = false;
-
-  generateNumber();
-});
-    return;
-  }
-
-  // 🎵 TRUE SHUFFLE RESUME VALVE (If unpausing mid-shuffle before any numbers dropped)
-  const currentRemainingPool = remainingNumbersRef.current || [];
-  if (currentRemainingPool.length === 75) {
-    const savedShuffleTimeStr = sessionStorage.getItem("paused_shuffle_timestamp");
-    const resumeShuffleTime = savedShuffleTimeStr ? Number(savedShuffleTimeStr) : 0;
-    
-    console.log(`🚀 INITIAL SHUFFLE RESUME VALVE: CONTINUING CAGE SOUND FROM POSITION: ${resumeShuffleTime}s`);
-    
-    if (shuffleAudioRef.current) {
-      try { 
-        if (resumeShuffleTime > 0) {
-          shuffleAudioRef.current.currentTime = resumeShuffleTime;
-        }
-        shuffleAudioRef.current.play(); 
-      } catch(e){
-        // Dynamic rescue if the object instance dropped out entirely
-        isDrawingBallRef.current = false;
-        generateNumber();
-      }
-    } else {
-      isDrawingBallRef.current = false;
-      generateNumber();
-    }
-    return;
-  }
-
+ 
   // True voice audio resume gating snapshot
   const pausedData = pausedAudioRef.current;
-  if (pausedData && pausedData.audio) {
+ if (pausedData && pausedData.letter && pausedData.number) {
     const resumeLetter = pausedData.letter;
     const resumeNumber = pausedData.number;
     const resumeTime = pausedData.time || 0;
@@ -4395,7 +3609,7 @@ if (firstGamePlayRef.current) {
         isDrawingBallRef.current = false;
         if (stateRef.current.paused) return;
         generateNumber();
-      }, resumeTime);
+      }, resumeTime, pausedData.path);
       return;
     }
   }
@@ -4684,16 +3898,36 @@ async function generateNumber() {
   // 1. DOUBLE-FIRE SPAM GUARD
   // ============================================================
 
+  const elapsedSinceLastCall =
+  generationStart - lastGenerationTimeRef.current;
+
+if (elapsedSinceLastCall < 800) {
   if (
-    generationStart -
-      lastGenerationTimeRef.current <
-    800
+    !stateRef.current.paused &&
+    !isDrawingBallRef.current &&
+    loopTimeoutRef.current === null
   ) {
-    console.warn(
-      "🚫 DOUBLE-FIRE PREVENTED"
+    const retryDelay = Math.max(
+      1,
+      800 - elapsedSinceLastCall
     );
-    return;
+
+    loopTimeoutRef.current = setTimeout(() => {
+      loopTimeoutRef.current = null;
+
+      if (
+        stateRef.current.paused ||
+        myGenerationId !== generationCancelRef.current
+      ) {
+        return;
+      }
+
+      generateNumber();
+    }, retryDelay);
   }
+
+  return;
+}
 
   lastGenerationTimeRef.current =
     generationStart;
@@ -5305,43 +4539,6 @@ function executeBingoVoicePlayback(letter, number, result, myGenerationId, gener
     audioFailsafeTimeoutRef.current = null;
   }
 
-  audioFailsafeTimeoutRef.current = setTimeout(() => {
-    const audio = activeAudioRef.current;
-    if (typeof generationCheckFn === 'function' && !generationCheckFn()) return;
-    if (stateRef.current.paused) return;
-    if (audio && !audio.paused && !audio.ended) return;
-    isDrawingBallRef.current = false;
-  }, 8000);
-
-  console.log("🎤 STARTING BINGO VOICE:", result, Date.now());
-
-  // 🚀 HOOK INTO THE TIMELINE EVENT TRCKERS BEFORE PLAYBACK BEGINS
-  const targetPath = `/oromo/${String(letter).trim().toLowerCase()}${String(number).trim().toLowerCase()}.mp3`;
-  const cachedInstance = preloadedVoicesCacheRef.current[targetPath] || activeAudioRef.current;
-
-  if (cachedInstance) {
-    // 1. Sync the duration hook instantly when the asset opens
-    const updateDuration = () => {
-      if (Number.isFinite(cachedInstance.duration)) {
-        setAudioDuration(cachedInstance.duration);
-      }
-    };
-
-    // 2. Continually map the ticking elapsed seconds into your React state
-    const updateTimeTick = () => {
-      setAudioCurrentTime(cachedInstance.currentTime || 0);
-    };
-
-    // Bind event hooks directly to the audio channel instance
-    cachedInstance.addEventListener("durationchange", updateDuration);
-    cachedInstance.addEventListener("loadedmetadata", updateDuration);
-    cachedInstance.addEventListener("timeupdate", updateTimeTick);
-    
-    // Run immediate safety snapshots in case it loaded early
-    if (cachedInstance.duration) {
-      setAudioDuration(cachedInstance.duration);
-    }
-  }
 
   playRecordedBingoCall(
     letter,
@@ -5589,15 +4786,7 @@ if (
       currentGame.voiceMode === "recorded-oromo"
     ) {
 
-      const folder =
-        currentGame.voiceMode ===
-        "recorded-oromo"
-          ? "oromo"
-          : "amharic";
-
-      playRecordedBingoCall(
-        `/${folder}/notsold.mp3`
-      );
+      playRecordedAudio("notsold");
 
     } else {
 
@@ -6389,15 +5578,7 @@ if (
       currentGame.voiceMode === "recorded-oromo"
     ) {
 
-      const folder =
-        currentGame.voiceMode ===
-        "recorded-oromo"
-          ? "oromo"
-          : "amharic";
-
-      playRecordedBingoCall(
-        `/${folder}/winner.mp3`
-      );
+      playRecordedAudio("winner");
 
     } else {
 
@@ -6442,9 +5623,7 @@ if (
         ? "oromo"
         : "amharic";
 
-    playRecordedBingoCall(
-      `/${folder}/notwinner.mp3`
-    );
+    playRecordedAudio("notwinner");
 
   } else {
 
@@ -6640,7 +5819,113 @@ const closeVerificationBoard = () => {
 
  return (
  
- <div className="bingo-wrapper">
+ <div className="bingo-wrapper bgv-wrapper">
+  <BingoGameView
+    called={called}
+    current={current}
+    paused={paused}
+    blinkingNumber={blinkingNumber}
+    patternCells={displayedWinningPatterns}
+    prize={game?.netIncome ?? game?.prize ?? 0}
+    cardId={cartelaId}
+    onCardIdChange={setCartelaId}
+    callInterval={callInterval}
+    intervalRemaining={callIntervalTimeLeft}
+    audioDuration={audioDuration}
+    audioCurrentTime={audioCurrentTime}
+    isOffline={isInternetOffline}
+    networkStatus={networkStatus}
+    showRestored={showInternetRestored}
+    onCheck={checkWinner}
+    onTogglePlay={togglePlayPause}
+   
+onShuffle={startShuffle}
+isShuffling={isShuffling}
+    cardsOpen={showSoldCartelas}
+settingsOpen={showGameControls}
+
+onShowCards={() => {
+  setShowSoldCartelas(open => !open);
+  setShowGameControls(false);
+}}
+
+onShowSettings={() => {
+  setShowGameControls(open => !open);
+  setShowSoldCartelas(false);
+}}
+    onBack={() => {
+      stateRef.current.paused = true;
+      setPaused(true);
+      generationCancelRef.current += 1;
+      audioGenerationRef.current += 1;
+
+      for (const timer of [
+        loopTimeoutRef,
+        startupTimeoutRef,
+        audioFailsafeTimeoutRef,
+      ]) {
+        if (timer.current !== null) {
+          clearTimeout(timer.current);
+          timer.current = null;
+        }
+      }
+
+      stopRandomBingoBlink();
+      stopAllActiveAudio();
+      isDrawingBallRef.current = false;
+      navigate(-1);
+    }}
+    onEndGame={() => {
+      if (!window.confirm(
+        "Stop calling and return to the cashier?"
+      )) {
+        return;
+      }
+
+      stateRef.current.paused = true;
+      setPaused(true);
+      generationCancelRef.current += 1;
+      audioGenerationRef.current += 1;
+
+      for (const timer of [
+        loopTimeoutRef,
+        startupTimeoutRef,
+        audioFailsafeTimeoutRef,
+      ]) {
+        if (timer.current !== null) {
+          clearTimeout(timer.current);
+          timer.current = null;
+        }
+      }
+
+      stopRandomBingoBlink();
+      stopAllActiveAudio();
+      isDrawingBallRef.current = false;
+      navigate(-1);
+    }}
+  />
+
+  {showSoldCartelas && (
+    <button
+      type="button"
+      className="bgv-dialog-close"
+      onClick={() => setShowSoldCartelas(false)}
+      aria-label="Close sold cards"
+    >
+      ×
+    </button>
+  )}
+
+  {showGameControls && (
+    <button
+      type="button"
+      className="bgv-dialog-close"
+      onClick={() => setShowGameControls(false)}
+      aria-label="Close settings"
+    >
+      ×
+    </button>
+  )}
 
  
 
@@ -7319,8 +6604,6 @@ const closeVerificationBoard = () => {
     /* GLASS EFFECT */
     border: "1px solid rgba(255, 255, 255, 0.28)",
 
-    background:
-      "rgba(10, 20, 35, 0.28)",
 
    background: "rgba(10, 20, 35, 0.15)",
 backdropFilter: "blur(0px)",
@@ -7906,479 +7189,82 @@ WebkitBackdropFilter: "blur(4px)",
         boxSizing: "border-box",
       }}
     >
-      {/* ========================================================
-          VERIFICATION CARTELA
-          CHANGE ONLY width / height BELOW
-          EVERYTHING INSIDE WILL GROW WITH IT
-          ======================================================== */}
-      <div
-        style={{
-          position: "relative",
+     {/* VERIFICATION CARTELA */}
+<div className="check-card-dialog">
+  <div className="check-card-titlebar">
+    <span>Check Card</span>
 
-          /* ======================================================
-             ⭐ MAIN SIZE CONTROL ⭐
-             Change these two values.
-             Example:
-             700px x 700px
-             800px x 800px
-             900px x 750px
-             ====================================================== */
-          width: "1600px",
-          height: "1400px",
+    <button
+      type="button"
+      onClick={closeVerificationBoard}
+      aria-label="Close verification"
+    >
+      ×
+    </button>
+  </div>
 
-          maxWidth: "92vw",
-          maxHeight: "92vh",
+  <div className="check-card-body">
+    <div
+      className="check-card-status"
+      data-winner={verificationStatus === "WINNER"}
+      role="status"
+    >
+      Card {checkedCartela.id || checkedCartela.cartelaId}
+      {" → "}
+      {verificationStatus === "WINNER"
+        ? `${t.winner}!`
+        : verificationStatus === "CHECKING"
+          ? "Checking..."
+          : "አልዘጋም!"}
+    </div>
 
-          background: "#090f1d",
-
-          border:
-            verificationStatus === "WINNER"
-              ? "5px solid #00ff66"
-              : verificationStatus === "CHECKING"
-                ? "3px solid #00c8ff"
-                : "3px solid #ff3344",
-
-          borderRadius: "14px",
-
-          padding: "10px 12px 10px",
-
-          boxSizing: "border-box",
-
-          boxShadow:
-            verificationStatus === "WINNER"
-              ? "0 0 30px rgba(0,255,102,0.3)"
-              : "0 0 30px rgba(255,51,68,0.25)",
-
-          display: "flex",
-          flexDirection: "column",
-
-          overflow: "hidden",
-        }}
-      >
-        {/* ======================================================
-            CLOSE
-            ====================================================== */}
-        <button
-          onClick={closeVerificationBoard}
-          style={{
-            position: "absolute",
-            top: "8px",
-            right: "9px",
-
-            width: "70px",
-            height: "70px",
-
-            borderRadius: "50%",
-            background: "#182236",
-            border: "1px solid #475569",
-
-            color: "#fff",
-            fontSize: "50px",
-            fontWeight: "900",
-
-            cursor: "pointer",
-
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-
-            zIndex: 10,
-
-            padding: 0,
-          }}
-        >
-          ✕
-        </button>
-
-        {/* ======================================================
-            STATUS
-            ====================================================== */}
-        <div
-          style={{
-            textAlign: "center",
-
-            marginBottom: "1%",
-            paddingRight: "30px",
-
-            flexShrink: 0,
-          }}
-        >
-          <div
-            style={{
-              fontSize: "clamp(40px, 2.5vw, 60px)",
-              fontWeight: "900",
-
-              color:
-                verificationStatus === "WINNER"
-                  ? "#00ff66"
-                  : "#ff3344",
-
-              lineHeight: "1.1",
-            }}
-          >
-            {verificationStatus === "WINNER"
-              ? `🎉 ${t.winner}!`
-              : "❌  አልዘጋም "}
+    <div className="check-card-board">
+      <div className="check-card-letters">
+        {["B", "I", "N", "G", "O"].map(letter => (
+          <div key={letter} data-letter={letter}>
+            {letter}
           </div>
-
-          <div
-            style={{
-              marginTop: "1px",
-
-              fontSize: "clamp(55px, 3.5vw, 70px)",
-              color: "#94a3b8",
-              fontWeight: "700",
-
-              lineHeight: "1.1",
-            }}
-          >
-            Cartela #{checkedCartela.id || checkedCartela.cartelaId}
-          </div>
-        </div>
-
-        {/* ======================================================
-            B I N G O HEADER
-            ====================================================== */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(5, 1fr)",
-
-            gap: "0.6%",
-
-            width: "100%",
-
-            height: "10%",
-
-            marginBottom: "0.6%",
-
-            flexShrink: 0,
-
-            boxSizing: "border-box",
-          }}
-        >
-          {["B", "I", "N", "G", "O"].map((letter, index) => (
-            <div
-              key={index}
-              style={{
-                width: "100%",
-                height: "100%",
-
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-
-                borderRadius: "6px",
-
-                background: "#ffffff",
-
-                border: "2px solid #00c8ff",
-
-                color: "#000000",
-
-                /*
-                 * Header text grows with popup width
-                 */
-                fontSize: "clamp(30px, 3vw, 55px)",
-
-                fontWeight: "900",
-
-                boxSizing: "border-box",
-
-                lineHeight: "1",
-              }}
-            >
-              {letter}
-            </div>
-          ))}
-        </div>
-
-        {/* ======================================================
-            CARTELA
-            ====================================================== */}
-        <div
-          style={{
-            display: "grid",
-
-            gridTemplateColumns: "repeat(5, 1fr)",
-            gridTemplateRows: "repeat(5, 1fr)",
-
-            gap: "0.6%",
-
-            width: "100%",
-
-            /*
-             * The 5 rows share the available height.
-             */
-            flex: "1 1 auto",
-
-            minHeight: 0,
-
-            boxSizing: "border-box",
-          }}
-        >
-          {checkedCartela.matrix.map((row, rIdx) =>
-            row.map((cell, cIdx) => {
-              const isFree = cell === "FREE";
-
-              const isWinnerCell =
-                winningCells.includes(`${rIdx}-${cIdx}`);
-
-              let num = cell;
-
-              if (!isFree) {
-                if (typeof cell === "string") {
-                  const parts = cell.trim().split(/\s+/);
-                  num = parts[1] || cell;
-                }
-
-                num = Number(num);
-              }
-
-              const isCalled =
-                !isFree &&
-                called.some((item) => {
-                  const parts = String(item).trim().split(/\s+/);
-
-                  const calledNumber =
-                    parts.length > 1
-                      ? Number(parts[1])
-                      : Number(parts[0]);
-
-                  return calledNumber === num;
-                });
-
-              return (
-                <div
-                  key={`${rIdx}-${cIdx}`}
-                  style={{
-                    /*
-                     * IMPORTANT:
-                     * No fixed 38px height.
-                     * Every cell fills its grid row.
-                     */
-                    width: "100%",
-                    height: "100%",
-
-                    minWidth: 0,
-                    minHeight: 0,
-
-                    background: isFree
-                      ? "#1f1e1d"
-                      : isWinnerCell
-                        ? "#FF0000"
-                        : isCalled
-                          ? "#1555df"
-                          : "#1E293B",
-
-                    color: isFree ? "#000" : "#fff",
-
-                    border: isWinnerCell
-                      ? "2px solid #FF6666"
-                      : isCalled
-                        ? "2px solid #00ff66"
-                        : isFree
-                          ? "2px solid #FFD700"
-                          : "1px solid #334155",
-
-                    borderRadius: "6px",
-
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-
-                    position: "relative",
-
-                    boxSizing: "border-box",
-
-                    overflow: "hidden",
-
-                    boxShadow: isWinnerCell
-                      ? "0 0 14px rgba(255,0,0,0.8)"
-                      : isCalled
-                        ? "0 0 10px rgba(0,255,102,0.5)"
-                        : "none",
-                  }}
-                >
-                  {/* ==================================================
-                      CHECK MARK
-                      ================================================== */}
-                  {isCalled && (
-                    <div
-                      style={{
-                        position: "absolute",
-
-                        top: "2%",
-                        right: "2%",
-
-                        /*
-                         * Check mark scales with the cell.
-                         */
-                        width: "clamp(13px, 2vw, 30px)",
-                        height: "clamp(13px, 2vw, 30px)",
-
-                        borderRadius: "50%",
-
-                        background: "#1555df",
-
-                        color: "#000",
-
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-
-                        fontSize: "clamp(29px, 1.2vw, 38px)",
-
-                        fontWeight: "900",
-
-                        lineHeight: "1",
-
-                        zIndex: 2,
-                      }}
-                    >
-                      ✓
-                    </div>
-                  )}
-
-                  {/* ==================================================
-                      NUMBER
-                      ================================================== */}
-                  <span
-                    style={{
-                      /*
-                       * NUMBER SCALES WITH THE POPUP
-                       */
-                      fontSize: isFree
-                        ? "clamp(32px, 2vw, 48px)"
-                        : "clamp(50px, 4vw, 82px)",
-
-                      fontWeight: "900",
-
-                      lineHeight: "1",
-
-                      textAlign: "center",
-
-                      maxWidth: "100%",
-
-                      position: "relative",
-
-                      zIndex: 1,
-                    }}
-                  >
-                    {isFree ? "FREE" : num}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* ======================================================
-            LEGEND
-            ====================================================== */}
-        <div
-          style={{
-            marginTop: "1%",
-
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-
-            gap: "2%",
-
-            flexWrap: "wrap",
-
-            /*
-             * Legend scales too.
-             */
-            fontSize: "clamp(10px, 1.2vw, 18px)",
-
-            fontWeight: "700",
-
-            color: "#cbd5e1",
-
-            flexShrink: 0,
-
-            lineHeight: "1.1",
-          }}
-        >
-          {/* CALLED */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-            }}
-          >
-            <span
-              style={{
-                width: "clamp(10px, 1.2vw, 18px)",
-                height: "clamp(10px, 1.2vw, 18px)",
-
-                background: "#1555df",
-
-                border: "1.5px solid #1555df",
-
-                borderRadius: "2px",
-
-                flexShrink: 0,
-              }}
-            />
-
-            Called
-          </div>
-
-          {/* NOT CALLED */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-            }}
-          >
-            <span
-              style={{
-                width: "clamp(10px, 1.2vw, 18px)",
-                height: "clamp(10px, 1.2vw, 18px)",
-
-                background: "#1E293B",
-
-                border: "1px solid #334155",
-
-                borderRadius: "2px",
-
-                flexShrink: 0,
-              }}
-            />
-
-            Not Called
-          </div>
-
-          {/* FREE */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-            }}
-          >
-            <span
-              style={{
-                width: "clamp(10px, 1.2vw, 18px)",
-                height: "clamp(10px, 1.2vw, 18px)",
-
-                background: "#FFD700",
-
-                borderRadius: "2px",
-
-                flexShrink: 0,
-              }}
-            />
-
-            Free
-          </div>
-        </div>
+        ))}
       </div>
+
+      <div className="check-card-numbers">
+        {checkedCartela.matrix.map((row, rIdx) =>
+          row.map((cell, cIdx) => {
+            const isFree = cell === "FREE";
+
+            // Accept numbers such as 14, "B14", or "B 14".
+            const parseNumber = value => {
+              const match = String(value).trim().match(/\d+/);
+              return match ? Number(match[0]) : NaN;
+            };
+
+            const num = isFree ? null : parseNumber(cell);
+
+            const isCalled =
+              !isFree &&
+              called.some(item => parseNumber(item) === num);
+
+            const isWinnerCell =
+              verificationStatus === "WINNER" &&
+              winningCells.includes(`${rIdx}-${cIdx}`);
+
+            return (
+              <div
+                key={`${rIdx}-${cIdx}`}
+                className="check-card-cell"
+                data-called={isCalled}
+                data-free={isFree}
+                data-winner={isWinnerCell}
+              >
+                {isFree ? "FREE" : num}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  </div>
+</div>
     </div>
   )}
 </div>
@@ -9109,7 +7995,6 @@ WebkitBackdropFilter: "blur(4px)",
 
             textAlign: "right",
             color: "#fff",
-            fontWeight: "bold",
           }}
         >
           {Math.round(volume * 100)}%

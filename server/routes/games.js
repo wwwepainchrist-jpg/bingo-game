@@ -215,7 +215,25 @@ VALUES
     // =====================================================
     // COMMIT
     // =====================================================
+const cardsResult = await client.query(
+  `SELECT c.id, c.serial, c.numbers
+   FROM sold_cartelas sc
+   INNER JOIN cartelas c
+     ON c.id::text = sc.cartela_id::text
+   WHERE sc.game_id::text = $1
+   ORDER BY c.id ASC`,
+  [String(game.id)]
+);
 
+const authenticSoldCartelas = cardsResult.rows.map(card => ({
+  id: String(card.id),
+  cartela_id: String(card.id),
+  serial: card.serial,
+  numbers:
+    typeof card.numbers === "string"
+      ? JSON.parse(card.numbers)
+      : card.numbers,
+}));
     await client.query("COMMIT");
 
     console.log("✅ TRANSACTION COMMITTED");
@@ -226,9 +244,10 @@ VALUES
     );
 
     res.json({
-      success: true,
-      game: savedGame
-    });
+  success: true,
+  game: savedGame,
+  soldCartelas: authenticSoldCartelas,
+});
 
   } catch (err) {
 
