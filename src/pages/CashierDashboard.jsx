@@ -56,6 +56,54 @@ const localeFontStyle = {
   textTransform: "none"
 };
 
+// Dashboard preferences and pointers only. Game and ticket records remain in IndexedDB.
+const pendingDashboardValues = new Map();
+
+function readDashboardValue(key) {
+  if (pendingDashboardValues.has(key)) return pendingDashboardValues.get(key);
+  if (key.startsWith("winner_history_game_id_")) {
+    try {
+      const latest = sessionStorage.getItem("dashboard_fallback:" + key);
+      if (latest !== null) return latest;
+    } catch {
+      // Session storage can be disabled independently.
+    }
+  }
+  return localStorage.getItem(key);
+}
+
+function saveDashboardValue(key, value) {
+  const historyKey = key.startsWith("winner_history_game_id_");
+  const backupKey = "dashboard_fallback:" + key;
+  try {
+    localStorage.setItem(key, value);
+  } catch (error) {
+    if (error.name !== "QuotaExceededError" && error.name !== "SecurityError") {
+      throw error;
+    }
+    console.warn("Dashboard setting could not be saved permanently", key, error);
+    if (historyKey) {
+      try {
+        sessionStorage.setItem(backupKey, value);
+        pendingDashboardValues.delete(key);
+        return;
+      } catch {
+        // Keep the latest ID through navigation even if both stores are full.
+      }
+    }
+    pendingDashboardValues.set(key, String(value));
+    return;
+  }
+  pendingDashboardValues.delete(key);
+  if (historyKey) {
+    try {
+      sessionStorage.removeItem(backupKey);
+    } catch {
+      // The permanent write succeeded.
+    }
+  }
+}
+
 export default function CashierDashboard() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -64,13 +112,13 @@ export default function CashierDashboard() {
   const [bet, setBet] = useState(25);
   const cashierSpeedKey =
   `cashier_call_speed_${
-    localStorage.getItem("logged_in_cashier") || id
+    readDashboardValue("logged_in_cashier") || id
   }`;
 
 const [cashierCallSpeed, setCashierCallSpeed] = useState(5);
 
 useEffect(() => {
-  const saved = localStorage.getItem(cashierSpeedKey);
+  const saved = readDashboardValue(cashierSpeedKey);
   const value = saved === null ? 5 : Number(saved);
 
   setCashierCallSpeed(
@@ -79,7 +127,7 @@ useEffect(() => {
 }, [cashierSpeedKey]);
   useEffect(() => {
 
-  const saved = localStorage.getItem(
+  const saved = readDashboardValue(
     `bet_amount_${id}`
   );
 
@@ -104,7 +152,7 @@ useEffect(() => {
   const [showFinance, setShowFinance] = useState(false);
   // 🏆 WINNER CARTELA HISTORY
 const [winnerHistoryGameId, setWinnerHistoryGameId] = useState(
-  () => localStorage.getItem(`winner_history_game_id_${id}`) || ""
+  () => readDashboardValue(`winner_history_game_id_${id}`) || ""
 );
 const [cashierWinnerGroups, setCashierWinnerGroups] = useState([]);
 const [loadingWinnerHistory, setLoadingWinnerHistory] = useState(false);
@@ -146,7 +194,7 @@ const loadCashierWinnerHistory = async (gameId) => {
 };
 
 useEffect(() => {
-  const savedGameId = localStorage.getItem(
+  const savedGameId = readDashboardValue(
     `winner_history_game_id_${id}`
   ) || "";
 
@@ -403,7 +451,7 @@ const loadHouseNetIncome = async () => {
 
     const actualHouseId =
       currentCashier?.house_id ||
-      localStorage.getItem(`cashier_house_id_${id}`);
+      readDashboardValue(`cashier_house_id_${id}`);
 
     const today = new Date().toISOString().slice(0, 10);
 
@@ -586,7 +634,7 @@ const verifyCashierCartela = async () => {
 
   const gameId =
     winnerHistoryGameId ||
-    localStorage.getItem(`winner_history_game_id_${id}`);
+    readDashboardValue(`winner_history_game_id_${id}`);
 
   if (!gameId) {
     setVerificationError(
@@ -1081,7 +1129,7 @@ const offlineSyncRunningRef = useRef(false);
   const [gameStarted, setGameStarted] = useState(false);
   const [winningPatternCount, setWinningPatternCount] = useState(1);
  useEffect(() => {
-  const saved = localStorage.getItem(
+  const saved = readDashboardValue(
     `winning_pattern_count_${id}`
   );
 
@@ -1121,7 +1169,7 @@ useEffect(() => {
         // ========================================================
         // 1. LOAD SAVED BET
         // ========================================================
-        const savedBet = localStorage.getItem(
+        const savedBet = readDashboardValue(
           `bet_amount_${id}`
         );
 
@@ -1141,7 +1189,7 @@ useEffect(() => {
         // ========================================================
         // 2. LOAD SAVED HOUSE ID
         // ========================================================
-        const savedHouseId = localStorage.getItem(
+        const savedHouseId = readDashboardValue(
           `cashier_house_id_${id}`
         );
 
@@ -1166,7 +1214,7 @@ useEffect(() => {
           `house_commission_${savedHouseId}`;
 
         const savedCommission =
-          localStorage.getItem(
+          readDashboardValue(
             commissionStorageKey
           );
 
@@ -1293,7 +1341,7 @@ useEffect(() => {
             localSoldCartelas = await getLocalSoldCartelas(String(savedHouseId));
           } else {
             // Fallback: Safely pull the local tickets straight from localStorage cache
-            const fallbackCartelas = localStorage.getItem(`offline_sold_cartelas_${savedHouseId}`);
+            const fallbackCartelas = readDashboardValue(`offline_sold_cartelas_${savedHouseId}`);
             if (fallbackCartelas) {
               localSoldCartelas = JSON.parse(fallbackCartelas);
             }
@@ -1346,7 +1394,7 @@ useEffect(() => {
       // ========================================================
       // 1. BET
       // ========================================================
-      const savedBet = localStorage.getItem(
+      const savedBet = readDashboardValue(
         `bet_amount_${id}`
       );
 
@@ -1448,7 +1496,7 @@ useEffect(() => {
       // ========================================================
       // 6. SAVE CASHIER → HOUSE
       // ========================================================
-      localStorage.setItem(
+      saveDashboardValue(
         `cashier_house_id_${id}`,
         houseIdString
       );
@@ -1619,7 +1667,7 @@ useEffect(() => {
             // --------------------------------------------------
             // SAVE FOR OFFLINE
             // --------------------------------------------------
-            localStorage.setItem(
+            saveDashboardValue(
               commissionStorageKey,
               String(
                 houseCommission
@@ -1651,7 +1699,7 @@ useEffect(() => {
           // --------------------------------------------------
           const savedCommission =
             Number(
-              localStorage.getItem(
+              readDashboardValue(
                 commissionStorageKey
               )
             );
@@ -1687,7 +1735,7 @@ useEffect(() => {
         // ------------------------------------------------------
         const savedCommission =
           Number(
-            localStorage.getItem(
+            readDashboardValue(
               commissionStorageKey
             )
           );
@@ -1762,7 +1810,7 @@ const netIncome =
 
 const houseId =
   currentCashier?.house_id ||
-  localStorage.getItem(
+  readDashboardValue(
     `cashier_house_id_${id}`
   );
 
@@ -1831,7 +1879,7 @@ const handleIncreaseBet = async () => {
 
   setBet(nextBet);
 
-  localStorage.setItem(
+  saveDashboardValue(
     `bet_amount_${id}`,
     String(nextBet)
   );
@@ -1844,7 +1892,7 @@ const handleDecreaseBet = async () => {
 
   setBet(nextBet);
 
-  localStorage.setItem(
+  saveDashboardValue(
     `bet_amount_${id}`,
     String(nextBet)
   );
@@ -2010,7 +2058,7 @@ console.log(
     // =====================================================
     const actualHouseId =
       currentCashier?.house_id ||
-      localStorage.getItem(
+      readDashboardValue(
         `cashier_house_id_${id}`
       );
 
@@ -2831,14 +2879,14 @@ setStartClicked(true);
 
 setSoldCartelas([]);
 
-localStorage.setItem(
+saveDashboardValue(
   "logged_in_cashier",
   String(id)
 );
 
 
 // 🏆 Remember which game's winner history to display
-localStorage.setItem(
+saveDashboardValue(
   `winner_history_game_id_${id}`,
   String(savedGame.game_id)
 );
@@ -3238,7 +3286,7 @@ return;
       []
     );
 
-    localStorage.setItem(
+    saveDashboardValue(
       "logged_in_cashier",
       String(id)
     );
@@ -3413,7 +3461,7 @@ useEffect(() => {
 
       setWinningPatternCount(count);
 
-      localStorage.setItem(
+      saveDashboardValue(
         `winning_pattern_count_${id}`,
         String(count)
       );
@@ -3422,7 +3470,7 @@ useEffect(() => {
     callSpeed={cashierCallSpeed}
     onSpeedChange={value => {
       setCashierCallSpeed(value);
-      localStorage.setItem(cashierSpeedKey, String(value));
+      saveDashboardValue(cashierSpeedKey, String(value));
     }}
 
    onCreate={() => {
@@ -4850,7 +4898,7 @@ useEffect(() => {
                   `🏆 WINNING PATTERN REQUIREMENT CHANGED TO ${count}` 
                 ); 
 
-                localStorage.setItem( 
+                saveDashboardValue( 
                   `winning_pattern_count_${id}`, 
                   String(count) 
                 ); 
@@ -4915,7 +4963,7 @@ useEffect(() => {
               `🏆 WINNING PATTERN REQUIREMENT CHANGED TO FULL_HOUSE` 
             ); 
 
-            localStorage.setItem( 
+            saveDashboardValue( 
               `winning_pattern_count_${id}`, 
               "FULL_HOUSE" 
             ); 
