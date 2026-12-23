@@ -764,180 +764,96 @@ function getAuthenticPacingLockKey(gameId) {
   return `bingo_authentic_pacing_lock_${String(gameId)}`;
 }
 
-function saveAuthenticPacingLock(gameId, sequence) {
+// Only preferences and the per-game interruption flag use this fallback.
+const temporarySettings = new Map();
+function saveGameSetting(key, value) {
   try {
-    if (
-      !gameId ||
-      !Array.isArray(sequence) ||
-      sequence.length !== 75
-    ) {
-      console.error(
-        "❌ CANNOT SAVE PACING LOCK — INVALID DATA"
-      );
-      return false;
-    }
-
-    localStorage.setItem(
-      getAuthenticPacingLockKey(gameId),
-      JSON.stringify({
-        gameId: String(gameId),
-        sequence,
-        savedAt: Date.now(),
-      })
-    );
-
-    console.log(
-      `%c🔒 PACING LOCK SAVED — GAME ${gameId}`,
-      "background:#003300;color:#00ff66;font-weight:bold;padding:7px;"
-    );
-
-    return true;
-  } catch (error) {
-    console.error(
-      "❌ FAILED TO SAVE PACING LOCK:",
-      error
-    );
-
-    return false;
+    localStorage.setItem(key, value);
+    temporarySettings.delete(key);
+  } catch {
+    temporarySettings.set(key, String(value));
   }
 }
-
-function loadAuthenticPacingLock(gameId) {
-  try {
-    if (!gameId) {
-      return null;
-    }
-
-    const key =
-      getAuthenticPacingLockKey(gameId);
-
-    const saved =
-      localStorage.getItem(key);
-
-    if (!saved) {
-      console.log(
-        `ℹ️ NO PACING LOCK FOUND FOR GAME ${gameId}`
-      );
-
-      return null;
-    }
-
-    const parsed =
-      JSON.parse(saved);
-
-    if (
-      !parsed ||
-      !Array.isArray(parsed.sequence) ||
-      parsed.sequence.length !== 75
-    ) {
-      console.error(
-        `❌ INVALID PACING LOCK FOR GAME ${gameId}`
-      );
-
-      localStorage.removeItem(key);
-
-      return null;
-    }
-
-    console.log(
-      `%c♻️ PACING LOCK RESTORED — GAME ${gameId}`,
-      "background:#003300;color:#00ff66;font-weight:bold;padding:8px;"
-    );
-
-    console.log(
-      "♻️ RESTORED 75-BALL SEQUENCE:",
-      parsed.sequence
-    );
-
-    return parsed;
-  } catch (error) {
-    console.error(
-      "❌ FAILED TO LOAD PACING LOCK:",
-      error
-    );
-
-    return null;
-  }
+function readGameSetting(key) {
+  if (temporarySettings.has(key)) return temporarySettings.get(key);
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-function saveAuthenticPacingSequence(gameId, sequence) {
-  try {
-    if (
-      !gameId ||
-      !Array.isArray(sequence) ||
-      sequence.length !== 75
-    ) {
-      return false;
-    }
-
-    localStorage.setItem(
-      getPacingSequenceStorageKey(gameId),
-      JSON.stringify(sequence)
-    );
-
-    console.log(
-      `💾 AUTHENTIC PACING SEQUENCE SAVED FOR GAME ${gameId}`
-    );
-
-    return true;
-  } catch (error) {
-    console.error(
-      "❌ FAILED TO SAVE AUTHENTIC PACING SEQUENCE:",
-      error
-    );
-
-    return false;
-  }
+function ballKey(value) {
+  const match = /^([BINGO]?)\s*(\d{1,2})$/i.exec(String(value).trim());
+  if (!match) return "";
+  const n = Number(match[2]);
+  const letter = "BINGO"[Math.floor((n - 1) / 15)];
+  if (!letter || (match[1] && match[1].toUpperCase() !== letter)) return "";
+  return letter + " " + n;
 }
 
-function loadSavedAuthenticPacingSequence(gameId) {
-  try {
-    if (!gameId) {
-      return [];
+function readGameOrder(gameId, candidate) {
+  return new Promise((resolve, reject) => {
+    let settled = false, tx, db;
+    const timer = setTimeout(() => {
+      try { tx?.abort(); } catch {}
+      finish(new Error("Storage timeout"));
+    }, 3000);
+    function finish(error, data) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      db?.close();
+      if (error) reject(error);
+      else resolve(data);
     }
-
-    const saved = localStorage.getItem(
-      getPacingSequenceStorageKey(gameId)
-    );
-
-    if (!saved) {
-      return [];
-    }
-
-    const sequence = JSON.parse(saved);
-
-    if (
-      !Array.isArray(sequence) ||
-      sequence.length !== 75
-    ) {
-      console.warn(
-        `⚠️ INVALID SAVED PACING SEQUENCE FOR GAME ${gameId}`
-      );
-
-      localStorage.removeItem(
-        getPacingSequenceStorageKey(gameId)
-      );
-
-      return [];
-    }
-
-    console.log(
-      `🔐 RESTORED AUTHENTIC PACING SEQUENCE FOR GAME ${gameId}`
-    );
-
-    return sequence;
-  } catch (error) {
-    console.error(
-      "❌ FAILED TO RESTORE AUTHENTIC PACING SEQUENCE:",
-      error
-    );
-
-    return [];
-  }
+    try {
+      const open = indexedDB.open("speed-bingo-first-orders", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("orders");
+      open.onerror = () => finish(open.error);
+      open.onsuccess = () => {
+        db = open.result;
+        if (settled) { db.close(); return; }
+        try {
+          tx = db.transaction("orders", candidate ? "readwrite" : "readonly");
+          const store = tx.objectStore("orders");
+          const request = store.get(gameId);
+          let order;
+          tx.onabort = () => finish(tx.error || new Error("Storage aborted"));
+          tx.oncomplete = () => finish(null, order);
+          request.onsuccess = () => {
+            order = request.result;
+            if (order === undefined && candidate) {
+              order = candidate;
+              store.add(order, gameId);
+            }
+          };
+        } catch (error) { finish(error); }
+      };
+    } catch (error) { finish(error); }
+  });
 }
 
-
-
+async function restoreOrder(gameId, called, memory) {
+  const key = String(gameId);
+  let order = memory?.gameId === key ? memory.sequence : null;
+  if (!order) {
+    try { order = await readGameOrder(key); }
+    catch { console.warn("Game storage unavailable. Keep this tab open."); }
+    if (!order) {
+      try {
+        const old = JSON.parse(localStorage.getItem(getAuthenticPacingLockKey(key)));
+        if (old && String(old.gameId) === key) order = old.sequence;
+      } catch {}
+      if (!order) {
+        try { order = JSON.parse(localStorage.getItem(getPacingSequenceStorageKey(key))); } catch {}
+      }
+    }
+  }
+  if (!order) return null;
+  const normalized = Array.isArray(order) ? order.map(ballKey) : [];
+  if (normalized.length !== 75 || normalized.includes("") || new Set(normalized).size !== 75 ||
+      !called.every((ball,i) => ballKey(ball) === normalized[i])) {
+    throw new Error("Saved order conflicts with game history. Draw stopped.");
+  }
+  return {gameId:key, sequence:normalized};
+}
 
 export default function BingoGame() {
 
@@ -975,7 +891,7 @@ function getSavedCashierVoice() {
       `cashier_voice_selection_${cashierId}`;
 
     const savedVoice =
-      localStorage.getItem(voiceKey);
+      readGameSetting(voiceKey);
 
     const validVoices = [
       "recorded-oromo",
@@ -1265,6 +1181,7 @@ const stopRandomBingoBlink = () => {
   const hasAnnouncedLetsGo = useRef(false);
   const animationRef = useRef(null);
   const shuffleAudioRef = useRef(null);
+  const sequenceRef = useRef(null);
   const isDrawingBallRef = useRef(false);
   const loopTimeoutRef = useRef(null);
 const audioGenerationInProgressRef = useRef(false);
@@ -1393,7 +1310,7 @@ const [voiceDepth, setVoiceDepth] = useState(() => {
 
   if (!cashierId) return 0;
 
-  const saved = localStorage.getItem(
+  const saved = readGameSetting(
     `cashier_voice_depth_${cashierId}`
   );
 
@@ -1418,7 +1335,7 @@ useEffect(() => {
   const cashierId = localStorage.getItem("logged_in_cashier");
 
   if (cashierId) {
-    localStorage.setItem(
+    saveGameSetting(
       `cashier_voice_depth_${cashierId}`,
       String(voiceDepth)
     );
@@ -1584,7 +1501,7 @@ const cashierId =
 
 const [callInterval, setCallInterval] = useState(() => {
   const saved = cashierId
-    ? localStorage.getItem(
+    ? readGameSetting(
         `cashier_call_speed_${cashierId}`
       )
     : null;
@@ -1597,7 +1514,7 @@ const [callInterval, setCallInterval] = useState(() => {
 const callIntervalRef = useRef(
   cashierId
     ? Number(
-        localStorage.getItem(
+        readGameSetting(
           `cashier_call_speed_${cashierId}`
         )
       ) || 5
@@ -1682,6 +1599,7 @@ useEffect(() => {
 
   lastGenerationTimeRef.current = 0;
 
+  sequenceRef.current = null;
   seenBallsRef.current.clear();
 
   calledRef.current = [];
@@ -1698,13 +1616,13 @@ useEffect(() => {
 
   callIntervalRef.current = callInterval;
 
-  localStorage.setItem(
+  saveGameSetting(
     `cashier_call_speed_${cashierId}`,
     String(callInterval)
   );
 
   console.log(
-    "💾 CALL SPEED SAVED:",
+    "💾 CALL SPEED APPLIED:",
     cashierId,
     callInterval
   );
@@ -1752,7 +1670,7 @@ useEffect(() => {
     `cashier_voice_selection_${cashierId}`;
 
   const savedVoice =
-    localStorage.getItem(voiceKey);
+    readGameSetting(voiceKey);
 
   console.log(
     "🎙️ PERMANENT CASHIER VOICE CHECK:",
@@ -3682,7 +3600,7 @@ useEffect(() => {
       stateRef.current?.game?.id;
 
     if (gameId) {
-      localStorage.setItem(
+      saveGameSetting(
         `game_offline_interrupted_${gameId}`,
         "true"
       );
@@ -3727,7 +3645,7 @@ useEffect(() => {
       console.log(
         "🔒 LOCAL VERIFICATION REMAINS ACTIVE FOR GAME:",
         gameId,
-        localStorage.getItem(
+        readGameSetting(
           `game_offline_interrupted_${gameId}`
         )
       );
@@ -4026,10 +3944,11 @@ if (elapsedSinceLastCall < 800) {
 
 
 
-let pacingLock =
-  loadAuthenticPacingLock(
-    currentGameId
-  );
+const pacingLock = await restoreOrder(currentGameId, calledRef.current, sequenceRef.current);
+if (!generationStillValid() || calledRef.current.length !== calledCount) {
+  if (myGenerationId === generationCancelRef.current) isDrawingBallRef.current = false;
+  return;
+}
 
 // ============================================================
 // ♻️ EXISTING PACING LOCK FOUND
@@ -4041,8 +3960,8 @@ if (
   pacingLock.sequence.length === 75
 ) {
 
-  frontendAuthSequence =
-    pacingLock.sequence;
+  sequenceRef.current = pacingLock;
+  frontendAuthSequence = pacingLock.sequence.slice();
 
   console.log(
     `%c♻️ EXISTING PACING SYSTEM RESTORED — GAME ${currentGameId}`,
@@ -4076,10 +3995,8 @@ if (
     hasPlayedShuffleRef.current =
       true;
 
-    sessionStorage.setItem(
-      "bingo_shuffle_played",
-      "true"
-    );
+    try { sessionStorage.setItem("bingo_shuffle_played", "true"); }
+    catch { console.warn("Shuffle setting unavailable"); }
 
     firstGamePlayRef.current =
       false;
@@ -4203,21 +4120,22 @@ else if (calledCount === 0) {
   // 🔒 SAVE THE EXACT RANDOM RESULT
   // ----------------------------------------------------------
 
-  saveAuthenticPacingLock(
-    currentGameId,
-    frontendAuthSequence
-  );
-
-  // Also keep your existing sequence storage
-  saveAuthenticPacingSequence(
-    currentGameId,
-    frontendAuthSequence
-  );
-
-  console.log(
-    `%c🔒 AUTHENTIC DATABASE PACING LOCKED FOR GAME ${currentGameId}`,
-    "background:#003300;color:#00ff66;font-weight:bold;padding:8px;"
-  );
+  const key = String(currentGameId);
+  const order = frontendAuthSequence.slice();
+  sequenceRef.current = {gameId:key, sequence:order};
+  let saved;
+  try {
+    saved = await readGameOrder(key, order);
+  } catch {
+    console.warn("Order held in this tab only. Do not refresh during play.");
+    saved = order;
+  }
+  if (!generationStillValid() || calledRef.current.length !== calledCount) {
+    if (myGenerationId === generationCancelRef.current) isDrawingBallRef.current = false;
+    return;
+  }
+  sequenceRef.current = await restoreOrder(key, [], {gameId:key, sequence:saved});
+  frontendAuthSequence = sequenceRef.current.sequence.slice();
 
 }
 
@@ -4647,7 +4565,7 @@ const checkWinner = async () => {
 
 if (
   !navigator.onLine ||
-  localStorage.getItem(`game_offline_interrupted_${verifyGameId}`) === "true"
+  readGameSetting(`game_offline_interrupted_${verifyGameId}`) === "true"
 ) {
 
   console.log("📴 OFFLINE CARTELA VERIFICATION:", cartelaId);
@@ -7698,13 +7616,13 @@ WebkitBackdropFilter: "blur(4px)",
         `cashier_voice_selection_${cashierId}`;
 
       // 💾 Permanent until cashier changes it
-      localStorage.setItem(
+      saveGameSetting(
         voiceKey,
         selectedVoice
       );
 
       console.log(
-        "💾 PERMANENT VOICE SAVED:",
+        "💾 VOICE APPLIED:",
         {
           cashier: cashierId,
           voice: selectedVoice,
@@ -8159,7 +8077,7 @@ WebkitBackdropFilter: "blur(4px)",
 
             if (cashierId) {
 
-              localStorage.setItem(
+              saveGameSetting(
                 `cashier_voice_depth_${cashierId}`,
                 String(value)
               );
