@@ -59,9 +59,13 @@ const localeFontStyle = {
 // Dashboard preferences and pointers only. Game and ticket records remain in IndexedDB.
 const pendingDashboardValues = new Map();
 
+function supportsDashboardBackup(key) {
+  return /^(winner_history_game_id_|bet_amount_|house_commission_)/.test(key);
+}
+
 function readDashboardValue(key) {
   if (pendingDashboardValues.has(key)) return pendingDashboardValues.get(key);
-  if (key.startsWith("winner_history_game_id_")) {
+  if (supportsDashboardBackup(key)) {
     try {
       const latest = sessionStorage.getItem("dashboard_fallback:" + key);
       if (latest !== null) return latest;
@@ -69,11 +73,16 @@ function readDashboardValue(key) {
       // Session storage can be disabled independently.
     }
   }
-  return localStorage.getItem(key);
+  try {
+    return localStorage.getItem(key);
+  } catch (error) {
+    if (error.name === "SecurityError") return null;
+    throw error;
+  }
 }
 
 function saveDashboardValue(key, value) {
-  const historyKey = key.startsWith("winner_history_game_id_");
+  const useBackup = supportsDashboardBackup(key);
   const backupKey = "dashboard_fallback:" + key;
   try {
     localStorage.setItem(key, value);
@@ -81,21 +90,23 @@ function saveDashboardValue(key, value) {
     if (error.name !== "QuotaExceededError" && error.name !== "SecurityError") {
       throw error;
     }
-    console.warn("Dashboard setting could not be saved permanently", key, error);
-    if (historyKey) {
+    if (useBackup) {
       try {
         sessionStorage.setItem(backupKey, value);
         pendingDashboardValues.delete(key);
         return;
       } catch {
-        // Keep the latest ID through navigation even if both stores are full.
+        // Keep the latest value through navigation even if both stores are full.
       }
+    }
+    if (!pendingDashboardValues.has(key)) {
+      console.warn("Dashboard setting available in memory only", key, error.name);
     }
     pendingDashboardValues.set(key, String(value));
     return;
   }
   pendingDashboardValues.delete(key);
-  if (historyKey) {
+  if (useBackup) {
     try {
       sessionStorage.removeItem(backupKey);
     } catch {
