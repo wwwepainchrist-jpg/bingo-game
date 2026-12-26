@@ -264,9 +264,7 @@ const previewCells = new Set(
           </button>
         </div>
 
-        <div className="csv-selection-count" role="status">
-          Selected: {sold.size}
-        </div>
+        
 
         {insufficient && (
           <p className="csv-error" role="alert">

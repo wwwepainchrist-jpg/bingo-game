@@ -655,11 +655,40 @@ function initializeFrontendPacedSequence(
   // 16. FINAL 75-BALL SEQUENCE
   // ============================================================
 
-  const ordered75Balls = [
-    ...phase1Pool,
-    ...phase2Pool,
-    ...phase3Pool,
-  ];
+  // Keep card numbers in their assigned phases. If a letter dominates
+  // a phase, exchange only non-card fillers with the final phase.
+  const groupOf = n => Math.floor((n - 1) / 15);
+  const ordered75Balls = [];
+  let previousGroup = -1;
+  for (const phase of [phase1Pool, phase2Pool, phase3Pool]) {
+    const counts = [0, 0, 0, 0, 0];
+    for (const n of phase) counts[groupOf(n)]++;
+    const limit = g => Math.floor((phase.length + (g === previousGroup ? 0 : 1)) / 2);
+    for (let g = 0; g < 5; g++) {
+      while (counts[g] > limit(g)) {
+        const i = phase.findIndex(n => groupOf(n) === g && !allLuckyCardNumbers.has(n));
+        const j = phase3Pool.findIndex(n => !allLuckyCardNumbers.has(n) &&
+          counts[groupOf(n)] < limit(groupOf(n)));
+        if (i < 0 || j < 0 || phase === phase3Pool) return [];
+        counts[g]--;
+        counts[groupOf(phase3Pool[j])]++;
+        [phase[i], phase3Pool[j]] = [phase3Pool[j], phase[i]];
+      }
+    }
+    const pending = phase.slice();
+    while (pending.length) {
+      // Preserve shuffled order where possible. Reserve enough separators
+      // for the most frequent remaining letter, including the last pair.
+      const forced = counts.findIndex(count => count * 2 > pending.length);
+      const index = pending.findIndex(n => groupOf(n) !== previousGroup &&
+        (forced < 0 || groupOf(n) === forced));
+      if (index < 0) return [];
+      const [next] = pending.splice(index, 1);
+      previousGroup = groupOf(next);
+      counts[previousGroup]--;
+      ordered75Balls.push(next);
+    }
+  }
 
   // ============================================================
   // 17. FINAL VALIDATION
